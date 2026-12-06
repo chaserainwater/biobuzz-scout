@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOBUZZ Team Scout</title>
+<script>
+/* ======== PASTE YOUR FIREBASE CONFIG HERE ========
+   Firebase console → Project settings (gear) → General → Your apps → Web app → "SDK setup and configuration" → Config.
+   These values are not secrets; your Firestore rules protect the data. */
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCX5MQSGQTmP6QCwwKhc90RriclfR0RLaY",
+  authDomain: "ftc9879-scout-biobuzz.firebaseapp.com",
+  projectId: "ftc9879-scout-biobuzz",
+  storageBucket: "ftc9879-scout-biobuzz.firebasestorage.app",
+  messagingSenderId: "630014993595",
+  appId: "1:630014993595:web:5bd503455c18f0dbb0759e"
+};
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a scouting clipboard bolted to a broadcast monitor — fast, legible, no ornament
+   IDEA: the match video is the clock; every keypress is stamped with video time and synced to the team
+   PICTURE: the player + a 2:38 match strip showing state blocks and shot ticks
+   COLOUR and TYPE: warm paper/charcoal, pollen yellow accent, alliance red/blue; Barlow + Barlow Condensed numerals
+   LAYOUT: video left, scoring pad right, match queue under the video; stacks under 1000px */
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f5ef,#121310);--card:light-dark(#fff,#1c1d1a);--ink:light-dark(#1a1b16,#eceae2);
+--mute:light-dark(#6a695f,#9c9b91);--line:light-dark(#e0ded3,#2e2f2a);--soft:light-dark(#efeee6,#252622);
+--pollen:#f2c200;--launch:#ee7a1f;--idle:light-dark(#b8b6aa,#5a5b53);--disc:#7b4fd6;
+--red:#d43a2e;--blue:#2462c8;--ok:#1f9a5b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;min-height:40px;padding:0 12px}
+button:hover{border-color:var(--mute)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--pollen);outline-offset:2px}
+kbd{font:600 12px/1 "Barlow Condensed",sans-serif;padding:3px 6px;border-radius:4px;background:var(--soft);border:1px solid var(--line);border-bottom-width:2px;color:var(--ink)}
+.num{font-family:"Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.tbtn-accent{background:var(--pollen);border-color:var(--pollen);color:#1a1600;font-weight:700}
+.muted{color:var(--mute);font-size:13px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px max(2vw,12px);border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font:700 22px/1 "Barlow Condensed",sans-serif;margin:0;display:flex;align-items:center;gap:8px}
+header h1 i{width:14px;height:14px;border-radius:50%;background:var(--pollen);box-shadow:inset -3px -3px 0 rgba(0,0,0,.15)}
+#matchTitle{color:var(--mute);font-weight:600;flex:1}
+.hdr-btns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pill{font-size:13px;font-weight:600;padding:4px 10px;border-radius:99px;white-space:nowrap}
+.pill.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.pill.busy{background:color-mix(in srgb,var(--pollen) 25%,transparent)}
+.pill.off{background:color-mix(in srgb,var(--disc) 20%,transparent)}
+details.menu{position:relative}
+details.menu summary{list-style:none;cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;min-height:40px;padding:0 12px;display:flex;align-items:center}
+details.menu summary::-webkit-details-marker{display:none}
+details.menu div{position:absolute;right:0;top:44px;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px;display:grid;gap:4px;min-width:230px;box-shadow:0 8px 24px rgba(0,0,0,.15)}
+details.menu div button{text-align:left;border:0}
+details.menu div button:hover{background:var(--soft)}
+</style>
+<header>
+  <h1><i></i>BIOBUZZ Scout</h1>
+  <span id="matchTitle">No match loaded</span>
+  <div class="hdr-btns">
+    <span id="sync" class="pill ok">All synced</span>
+    <button id="newBtn">+ Match</button>
+    <button id="bulkBtn">Bulk add links</button>
+    <details class="menu"><summary>Export / import</summary><div>
+      <button id="expTeam">Team averages CSV</button>
+      <button id="expSum">Robot-match summary CSV</button>
+      <button id="expEv">All events CSV</button>
+      <button id="impBtn">Import a backup from the local version</button>
+    </div></details>
+    <input type="file" id="impFile" accept=".json,application/json" hidden>
+    <button id="teamBtn">Team</button>
+    <button id="helpBtn">Keys</button>
+  </div>
+</header>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;padding:16px max(2vw,12px);align-items:start}
+.vbox{position:relative;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}
+.vbox iframe,.vbox video,#yt{position:absolute;inset:0;width:100%;height:100%;border:0}
+#shield{position:absolute;inset:0;z-index:2;cursor:pointer}
+#shield.off{pointer-events:none}
+.hud{position:absolute;left:10px;top:10px;z-index:3;display:flex;gap:6px;pointer-events:none;flex-wrap:wrap}
+.hud span{background:rgba(0,0,0,.72);color:#fff;padding:4px 9px;border-radius:6px;font:700 18px/1.2 "Barlow Condensed",sans-serif}
+.hud span:empty{display:none}
+#hudState{border-left:6px solid transparent}
+.empty{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;color:#eee;background:radial-gradient(circle at 50% 40%,#2b2a20,#0d0d0b)}
+.empty[hidden]{display:none}
+.empty b{font:700 26px/1.1 "Barlow Condensed",sans-serif;color:var(--pollen)}
+.empty p{max-width:46ch;margin:0;color:#cfcdc3}
+.empty a{color:var(--pollen)}
+.transport{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+.transport button{min-width:44px}
+#playBtn{min-width:76px;font-weight:700}
+#seek{flex:1 1 220px;accent-color:var(--pollen);height:28px}
+#vt{font-size:15px;color:var(--mute);white-space:nowrap}
+label.chk{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:14px}
+.stripwrap{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.striphead{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-bottom:6px}
+#strip{position:relative;height:40px;background:var(--soft);border-radius:6px;overflow:hidden;cursor:pointer}
+.strip-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:14px}
+.zone{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,transparent 0 4px,rgba(127,127,127,.25) 4px 8px)}
+.seg{position:absolute;top:0;height:22px}
+.tick{position:absolute;bottom:2px;width:3px;height:12px;margin-left:-1px;border-radius:2px}
+.tick.make{background:var(--ok)}.tick.miss{background:var(--mute);opacity:.6}.tick.tip{height:34px;width:4px;background:var(--ink)}
+#head{position:absolute;top:0;bottom:0;width:2px;background:var(--red);pointer-events:none}
+.phases{display:flex;font-size:12px;color:var(--mute);margin-top:4px}
+.phases span{text-align:center;border-left:1px solid var(--line)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+</style>
+<main class="grid">
+<section>
+  <div class="vbox">
+    <div id="yt"></div>
+    <video id="vid" playsinline hidden></video>
+    <div id="shield" title="Click to play / pause"></div>
+    <div class="hud"><span id="hudClock"></span><span id="hudPhase"></span><span id="hudState"></span></div>
+    <div class="empty" id="empty"><b>Load a match to start scouting</b><p id="emptyMsg">Pick a match from the team queue, or click + Match and paste a YouTube link. A timestamped link jumps straight to the match on a full-day stream.</p><button class="tbtn-accent" id="emptyNew">+ Match</button></div>
+  </div>
+  <div class="transport">
+    <button id="playBtn">Play</button>
+    <button id="back5" title="Back 5 s (←)">−5</button>
+    <button id="fwd5" title="Forward 5 s (→)">+5</button>
+    <input type="range" id="seek" min="0" max="100" step="0.1" value="0" aria-label="Seek">
+    <span id="vt" class="num">0:00 / 0:00</span>
+    <button id="rateBtn" class="num" title="Speed ([ and ])">1×</button>
+    <button id="startBtn" class="tbtn-accent" title="Mark the start buzzer (T) — shared with the team">Mark start <kbd>T</kbd></button>
+    <button id="goStart" title="Jump to 3 s before start (G)">Go to start</button>
+    <button id="localBtn">Local file…</button><input type="file" id="localFile" accept="video/*" hidden>
+    <label class="chk"><input type="checkbox" id="ytCtl"> YouTube controls</label>
+  </div>
+  <div class="stripwrap">
+    <div class="striphead"><span id="stripTitle">Match timeline</span><span>click to seek</span></div>
+    <div id="strip"></div>
+    <div class="phases"><span style="width:18.99%">Auto 0:30</span><span style="width:5.06%"></span><span style="width:75.95%">TeleOp 2:00 (flowers open at 1:00 left)</span></div>
+    <div class="legend"><span><i style="background:var(--pollen)"></i>Collecting</span><span><i style="background:var(--launch)"></i>Launching</span><span><i style="background:var(--idle)"></i>Other</span><span><i style="background:var(--disc)"></i>Disconnected</span><span><i style="background:var(--ok)"></i>Made</span><span><i style="background:var(--mute)"></i>Missed</span><span><i style="background:var(--ink)"></i>Hive tip</span></div>
+  </div>
+
+<style>
+.queue{margin-top:16px}
+.queue h2,.pad h2{font:700 18px/1.2 "Barlow Condensed",sans-serif;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.queue ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.q{display:flex;gap:6px;align-items:stretch}
+.q .qmain{flex:1;text-align:left;padding:8px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.q.on .qmain{border-color:var(--pollen);box-shadow:inset 4px 0 0 var(--pollen)}
+.q .ql{font-weight:700}.q .qe{color:var(--mute);font-size:13px}
+.tm{font:600 13px/1 "Barlow Condensed",sans-serif;padding:3px 6px;border-radius:4px;color:#fff}
+.tm.r{background:var(--red)}.tm.b{background:var(--blue)}.tm.dim{opacity:.35}
+.q .qx{font-size:13px;color:var(--mute);margin-left:auto}
+.qempty{color:var(--mute);padding:14px;border:1px dashed var(--line);border-radius:8px}
+#qFilter{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--card);font-size:15px;width:200px}
+</style>
+  <div class="queue">
+    <h2><span>Team match queue <span class="num muted" id="qCount"></span></span><input id="qFilter" placeholder="Filter: event, match, team"></h2>
+    <ul id="qList"></ul>
+  </div>
+</section>
+
+<style>
+.pad{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:14px;position:sticky;top:12px}
+.slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.slot{padding:6px 4px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.1}
+.slot small{font-size:12px;color:var(--mute)}
+.slot b{font:700 18px/1 "Barlow Condensed",sans-serif}
+.slot.r.on{background:var(--red);border-color:var(--red);color:#fff}.slot.b.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.slot.on small{color:inherit;opacity:.85}
+.viewrow{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px}
+.viewrow select{flex:1;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg)}
+.ro{font-size:13px;background:color-mix(in srgb,var(--blue) 14%,transparent);border-radius:6px;padding:6px 8px;margin-top:6px}
+.ro[hidden]{display:none}
+.big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stat{background:var(--soft);border-radius:8px;padding:8px 10px}
+.stat small{display:block;font-size:12px;color:var(--mute)}
+.stat .v{font:700 34px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.stat .s{font-size:13px;color:var(--mute)}
+.acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.act{min-height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:700;font-size:16px;transition:transform .08s}
+.act.make{background:var(--ok);border-color:var(--ok);color:#fff}
+.act.tip{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.hit{transform:scale(.94);filter:brightness(1.25)}
+.states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.st{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;text-align:left;min-height:52px;border-left:6px solid var(--c)}
+.st{padding:0 10px}.st .sn{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st .ss{font:700 20px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.st.on{background:color-mix(in srgb,var(--c) 22%,var(--card));border-color:var(--c)}
+.undo{display:flex;gap:8px}.undo button{flex:1}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:5px 4px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--mute);font-weight:600}
+tr.on td{font-weight:700}
+td small{color:var(--mute);font-weight:400;margin-left:4px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+#notes{width:100%;min-height:56px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font-size:15px}
+.log{max-height:230px;overflow:auto;margin:0;padding:0;list-style:none;font-size:14px}
+.log li{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)}
+.log li button{min-height:28px;padding:0 8px;font-size:13px}
+.log .lt{color:var(--mute);cursor:pointer;font-family:"Barlow Condensed",sans-serif;font-size:15px}
+.log .ph{font-size:11px;color:var(--mute);margin-left:6px}
+@media(max-width:1000px){.grid{grid-template-columns:minmax(0,1fr)}.pad{position:static}}
+@media(max-width:600px){.slots{grid-template-columns:repeat(2,minmax(0,1fr))}.states{grid-template-columns:minmax(0,1fr)}#qFilter{width:130px}}
+</style>
+<aside class="pad">
+  <div>
+    <h2>Robot <span class="muted">keys 1–4</span></h2>
+    <div class="slots" id="slots"></div>
+    <div class="viewrow"><span class="muted">Showing</span><select id="viewSel" aria-label="Whose entries to show"></select></div>
+    <div class="ro" id="roNote" hidden>You're viewing a teammate's entries (read-only). Pressing a scoring key switches back to yours.</div>
+  </div>
+  <div class="big">
+    <div class="stat"><small>Pollen made / shot</small><span class="v" id="nMade">0</span><span class="s num" id="nShot"> / 0</span></div>
+    <div class="stat"><small>Accuracy</small><span class="v" id="nPct">–</span><span class="s" id="nAuto"></span></div>
+    <div class="stat"><small>Hive tips</small><span class="v" id="nTips">0</span></div>
+  </div>
+  <div>
+    <h2>Shots <span class="muted">right hand</span></h2>
+    <div class="acts">
+      <button class="act miss" data-a="miss"><span>Missed</span><kbd>J</kbd></button>
+      <button class="act make" data-a="make"><span>Made</span><kbd>K</kbd></button>
+      <button class="act tip" data-a="tip"><span>Hive tip</span><kbd>L</kbd></button>
+    </div>
+  </div>
+  <div>
+    <h2>Robot is… <span class="muted">left hand, stays on until changed</span></h2>
+    <div class="states" id="states"></div>
+  </div>
+  <div class="undo"><button id="undoBtn">Undo my last <kbd>Z</kbd></button></div>
+  <div>
+    <h2>This match</h2>
+    <table><thead><tr><th>Robot</th><th>Made/Shot</th><th>%</th><th>Tips</th><th>Coll.</th><th>Launch</th><th>Disc.</th></tr></thead><tbody id="sumBody"></tbody></table>
+  </div>
+  <div>
+    <h2>Notes <span class="muted" id="notesFor"></span></h2>
+    <textarea id="notes" placeholder="Defense, penalties, tipped over, cycle style…"></textarea>
+  </div>
+  <div>
+    <h2>Event log <span class="muted">click time to rewatch</span></h2>
+    <ul class="log" id="log"></ul>
+  </div>
+</aside>
+</main>
+
+<style>
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);padding:20px;width:min(520px,94vw)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-serif}
+.fld{display:grid;gap:4px;margin-bottom:10px}
+.fld span{font-size:13px;color:var(--mute);font-weight:600}
+.fld input,.fld textarea{border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:var(--bg);font-size:16px}
+.teams{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.teams .r span{color:var(--red)}.teams .b span{color:var(--blue)}
+.dbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:8px;flex-wrap:wrap}
+.err{color:var(--red);font-size:14px;min-height:1.2em}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:center;font-size:15px}
+.mlist{list-style:none;padding:0;margin:6px 0 12px;display:grid;gap:4px;max-height:200px;overflow:auto}
+.mlist li{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:4px 0}
+.code{font:700 22px/1 "Barlow Condensed",sans-serif;letter-spacing:.06em;background:var(--soft);padding:6px 10px;border-radius:6px}
+#gate{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+#gate[hidden]{display:none}
+#gate .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;width:min(480px,100%)}
+#gate .card[hidden]{display:none}
+#gate p{margin:0 0 12px}
+#gate ol{padding-left:20px;margin:0 0 12px}
+#gate code{background:var(--soft);padding:1px 5px;border-radius:4px}
+.gbtn{width:100%;min-height:48px;font-weight:700;font-size:16px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:90vw}
+#toast.show{opacity:1}
+@media(max-width:600px){.teams{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<div id="gate">
+  <div class="card" data-view="loading"><h3>BIOBUZZ Scout</h3><p class="muted">Connecting…</p></div>
+  <div class="card" data-view="config" hidden>
+    <h3>Connect this page to Firebase</h3>
+    <p>This copy doesn't have a Firebase project yet. Whoever set up the tool needs to:</p>
+    <ol><li>Open this file in a text editor.</li><li>Find <code>window.FIREBASE_CONFIG</code> near the top.</li><li>Paste the values from Firebase console → Project settings → Your apps → Web app.</li><li>Save and re-upload.</li></ol>
+    <p class="muted">The setup guide that came with the file walks through every step.</p>
+  </div>
+  <div class="card" data-view="signin" hidden>
+    <h3>Sign in to scout</h3>
+    <p>Your entries sync to your team's shared database. Sign in with Google so they're credited to you.</p>
+    <button class="gbtn tbtn-accent" id="gSignIn">Sign in with Google</button>
+    <p class="err" id="gSignErr"></p>
+  </div>
+  <div class="card" data-view="team" hidden>
+    <h3>Join your team</h3>
+    <p class="muted" id="gWho"></p>
+    <label class="fld"><span>Team number</span><input id="gTeam" inputmode="numeric" placeholder="9879"></label>
+    <label class="fld"><span>Join code (ask your mentor)</span><input id="gCode" autocomplete="off"></label>
+    <label class="fld"><span>Your name (shown to teammates)</span><input id="gName"></label>
+    <p class="err" id="gMsg"></p>
+    <button class="gbtn tbtn-accent" id="gJoin">Join team</button>
+    <div class="dbtns"><button id="gCreate">Mentor: create this team with this code</button><button id="gOut">Sign out</button></div>
+  </div>
+</div>
+
+<dialog id="dlg">
+  <form id="mform" method="dialog">
+    <h3 id="dlgTitle">New match</h3>
+    <label class="fld"><span>Event</span><input name="event" placeholder="e.g. Arkansas League Meet 2"></label>
+    <label class="fld"><span>Match</span><input name="label" placeholder="e.g. Q14"></label>
+    <label class="fld"><span>YouTube link (timestamped links work)</span><input name="url" placeholder="https://youtu.be/…?t=1234"></label>
+    <div class="err" id="urlErr"></div>
+    <div class="teams">
+      <label class="fld r"><span>Red 1</span><input name="r1" inputmode="numeric"></label>
+      <label class="fld r"><span>Red 2</span><input name="r2" inputmode="numeric"></label>
+      <label class="fld b"><span>Blue 1</span><input name="b1" inputmode="numeric"></label>
+      <label class="fld b"><span>Blue 2</span><input name="b2" inputmode="numeric"></label>
+    </div>
+    <div class="dbtns"><button type="button" id="dlgCancel">Cancel</button><button class="tbtn-accent" type="submit">Save &amp; load</button></div>
+  </form>
+</dialog>
+<dialog id="bulk">
+  <form id="bform" method="dialog">
+    <h3>Bulk add matches</h3>
+    <label class="fld"><span>Event</span><input name="event"></label>
+    <label class="fld"><span>One per line: link, then a match name</span><textarea name="lines" rows="7" placeholder="https://youtu.be/abc123?t=3605 Q1&#10;https://youtu.be/abc123?t=4012 Q2"></textarea></label>
+    <div class="err" id="bulkErr"></div>
+    <div class="dbtns"><button type="button" id="bulkCancel">Cancel</button><button class="tbtn-accent" type="submit">Add to team queue</button></div>
+  </form>
+</dialog>
+<dialog id="teamDlg">
+  <h3 id="tTitle">Team</h3>
+  <label class="fld"><span>Your name</span><input id="tName"></label>
+  <div id="tAdmin" hidden>
+    <p class="muted">Join code. Share it with scouts along with this page's link.</p>
+    <p><span class="code" id="tCode"></span></p>
+    <label class="fld"><span>Change join code (6+ characters; existing members stay in)</span><input id="tNewCode" autocomplete="off"></label>
+  </div>
+  <p class="muted" style="margin:10px 0 0">Members</p>
+  <ul class="mlist" id="tMembers"></ul>
+  <p class="err" id="tMsg"></p>
+  <div class="dbtns"><button id="tOut">Sign out</button><button id="tClose">Close</button><button class="tbtn-accent" id="tSave">Save</button></div>
+</dialog>
+<dialog id="help">
+  <h3>Keyboard</h3>
+  <div class="keys">
+    <kbd>Space</kbd><span>Play / pause (or click the video)</span>
+    <kbd>← →</kbd><span>Back / forward 5 s (Shift: 1 s)</span>
+    <kbd>[ ]</kbd><span>Slower / faster</span>
+    <kbd>T</kbd><span>Mark the start buzzer (shared with the team)</span>
+    <kbd>G</kbd><span>Jump to 3 s before the start</span>
+    <kbd>1–4</kbd><span>Pick robot: Red 1, Red 2, Blue 1, Blue 2</span>
+    <kbd>A S D F</kbd><span>Robot is Collecting · Launching · Other · Disconnected</span>
+    <kbd>J K L</kbd><span>Missed shot · Made shot · Hive tip</span>
+    <kbd>Z</kbd><span>Undo your last entry</span>
+  </div>
+  <p class="muted">Entries are stamped with video time and saved under your name. They're kept on this device first and synced within a few seconds, so scouting keeps working without Wi-Fi. State time excludes the 8 s auto-to-teleop transition and stops at 2:38.</p>
+  <div class="dbtns"><button type="button" id="helpClose">Got it</button></div>
+</dialog>
+<div id="toast"></div>
+
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
+import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,serverTimestamp,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
+const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const SLOTS=['r1','r2','b1','b2'];
+const SN={r1:'Red 1',r2:'Red 2',b1:'Blue 1',b2:'Blue 2'};
+const ST={collect:{k:'A',n:'Collecting',c:'var(--pollen)'},launch:{k:'S',n:'Launching',c:'var(--launch)'},idle:{k:'D',n:'Other',c:'var(--idle)'},disc:{k:'F',n:'Disconnected',c:'var(--disc)'}};
+const LBL={make:'Made',miss:'Missed',tip:'Hive tip','st:collect':'→ Collecting','st:launch':'→ Launching','st:idle':'→ Other','st:disc':'→ Disconnected'};
+const AUTO=30,TRANS=8,MATCH=158,RATES=[0.25,0.5,0.75,1,1.25,1.5,2];
+const fmt=s=>{s=Math.max(0,s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+const secs=s=>Math.round(s)+'s';
+let tt;const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),2600)};
+
+/* ---------- state ---------- */
+let app,auth,db,user=null,teamId=null,me=null,isAdmin=false,teamDoc={};
+let matches=[],curId=null,videoFor=null,unsubM=null,unsubS=null;
+const mine=new Map(),others=new Map(),dirty=new Set();
+let slot='r1',view=null,rateI=3,dragging=false,yt=null,ytReady=false,pendingYT=null,mode=null,editing=null,pending=false,flushT=null,firstDirty=0;
+const vid=$('#vid');
+const cur=()=>matches.find(m=>m.id===curId);
+const tcol=n=>collection(db,'teams',teamId,n);
+const mref=id=>doc(db,'teams',teamId,'matches',id);
+const sref=k=>doc(db,'teams',teamId,'sheets',k);
+const key=(s,u)=>`${curId}_${s}_${u}`;
+
+/* ---------- gate / auth ---------- */
+function gateView(v){$('#gate').hidden=!v;document.querySelectorAll('#gate [data-view]').forEach(c=>c.hidden=c.dataset.view!==v)}
+const FB=window.FIREBASE_CONFIG||{};
+if(!FB.apiKey||!FB.projectId)gateView('config');
+else{
+  app=initializeApp(FB);auth=getAuth(app);
+  try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}
+  catch(e){db=initializeFirestore(app,{})}
+  onAuthStateChanged(auth,async u=>{user=u;
+    if(!u){stopApp();gateView('signin');return}
+    gateView('loading');
+    const t=LS.get('scout-team');
+    if(t&&await tryEnter(t))return;
+    $('#gWho').textContent='Signed in as '+(u.email||u.displayName||'Google user');
+    $('#gTeam').value=t||'';$('#gName').value=LS.get('scout-name')||(u.displayName||'').split(' ')[0]||'';
+    $('#gMsg').textContent='';gateView('team')});
+}
+$('#gSignIn').onclick=async()=>{$('#gSignErr').textContent='';
+  try{await signInWithPopup(auth,new GoogleAuthProvider())}
+  catch(e){$('#gSignErr').textContent=e.code==='auth/unauthorized-domain'?'This website isn\'t on the Firebase project\'s list of authorized domains yet (Authentication → Settings).':e.code==='auth/popup-blocked'?'Your browser blocked the sign-in popup. Allow popups for this site and try again.':'Sign-in failed: '+(e.code||e.message)}};
+$('#gOut').onclick=()=>signOut(auth);
+async function tryEnter(t){
+  try{const md=await getDoc(doc(db,'teams',t,'members',user.uid));if(!md.exists())return false;
+    teamId=t;me={uid:user.uid,name:md.data().name||'Scout'};LS.set('scout-team',t);
+    try{const td=await getDoc(doc(db,'teams',t));teamDoc=td.data()||{};isAdmin=(teamDoc.admins||[]).includes(user.uid)}catch(e){teamDoc={};isAdmin=false}
+    startApp();return true}catch(e){return false}}
+function gateInputs(){const t=$('#gTeam').value.trim(),c=$('#gCode').value.trim(),n=$('#gName').value.trim();
+  if(!/^[A-Za-z0-9-]{1,20}$/.test(t)){$('#gMsg').textContent='Enter your team number.';return null}
+  if(c.length<6){$('#gMsg').textContent='The join code is at least 6 characters.';return null}
+  if(!n){$('#gMsg').textContent='Enter your name.';return null}
+  LS.set('scout-name',n);return{t,c,n}}
+async function joinMember(v){await setDoc(doc(db,'teams',v.t,'members',user.uid),{name:v.n,email:user.email||'',code:v.c,joined:Date.now()});
+  if(!await tryEnter(v.t))$('#gMsg').textContent='Joined, but the team didn\'t load. Reload the page.'}
+$('#gJoin').onclick=async()=>{const v=gateInputs();if(!v)return;$('#gJoin').disabled=true;$('#gMsg').textContent='Joining…';
+  try{if(!await tryEnter(v.t))await joinMember(v)}
+  catch(e){$('#gMsg').textContent=e.code==='permission-denied'?`That join code doesn't match team ${v.t}, or the team isn't set up yet. Check with your mentor.`:'Could not join: '+(e.code||e.message)}
+  $('#gJoin').disabled=false};
+$('#gCreate').onclick=async()=>{const v=gateInputs();if(!v)return;$('#gMsg').textContent='Creating…';
+  try{await setDoc(doc(db,'teams',v.t),{name:'Team '+v.t,joinCode:v.c,admins:[user.uid],created:Date.now()})}
+  catch(e){$('#gMsg').textContent=e.code==='permission-denied'?`Team ${v.t} already exists. Ask its mentor for the join code and use Join team.`:'Could not create: '+(e.code||e.message);return}
+  try{await joinMember(v)}catch(e){$('#gMsg').textContent='Team created but joining failed: '+(e.code||e.message)}};
+
+function startApp(){gateView(null);
+  unsubM?.();unsubM=onSnapshot(tcol('matches'),snap=>{
+    matches=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.created||0)-(b.created||0));
+    if(!curId){const c=LS.get('scout-cur-'+teamId);if(c&&matches.some(m=>m.id===c))loadMatch(c)}
+    const m=cur();if(m&&videoFor!==m.id+'|'+m.url)loadVideo(m);
+    renderQueue();renderSlots();renderTitle();tick()},
+    err=>toast('Sync error: '+err.code));
+  renderAll()}
+function stopApp(){flush();unsubM?.();unsubS?.();unsubM=unsubS=null;matches=[];curId=null;videoFor=null;mine.clear();others.clear();teamId=null;me=null;P.pause()}
+
+/* ---------- sync ---------- */
+function setSync(){const el=$('#sync');let t,c;
+  if(dirty.size){t='Saving…';c='busy'}else if(pending){t=navigator.onLine?'Uploading…':'Offline · saved on this device';c=navigator.onLine?'busy':'off'}else{t='All synced';c='ok'}
+  el.textContent=t;el.className='pill '+c}
+addEventListener('online',setSync);addEventListener('offline',setSync);
+function markDirty(k){dirty.add(k);if(!firstDirty)firstDirty=Date.now();clearTimeout(flushT);
+  flushT=setTimeout(flush,Math.max(0,Math.min(2500,6000-(Date.now()-firstDirty))));setSync()}
+function flush(){clearTimeout(flushT);firstDirty=0;if(!dirty.size||!db||!teamId)return;
+  for(const k of dirty){const s=mine.get(k);if(!s)continue;
+    setDoc(sref(k),{...s,updatedAt:serverTimestamp()}).catch(e=>toast('Save failed: '+e.code));
+    const m=matches.find(x=>x.id===s.matchId);
+    if(m&&!m.scouted?.[s.slot]?.[me.uid])updateDoc(mref(s.matchId),{[`scouted.${s.slot}.${me.uid}`]:me.name}).catch(()=>{})}
+  dirty.clear();pending=true;setSync();
+  waitForPendingWrites(db).then(()=>{if(!dirty.size)pending=false;setSync()}).catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush()});
+addEventListener('pagehide',flush);
+
+/* ---------- YouTube / player ---------- */
+function parseT(t){if(!t)return 0;if(/^\d+$/.test(t))return+t;const m=String(t).match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);return m?(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0):0}
+function parseYT(u){u=(u||'').trim();if(/^[\w-]{11}$/.test(u))return{id:u,start:0};
+  try{const x=new URL(u);let id=null;
+    if(x.hostname.includes('youtu.be'))id=x.pathname.slice(1).split('/')[0];
+    else if(x.searchParams.get('v'))id=x.searchParams.get('v');
+    else{const m=x.pathname.match(/\/(embed|shorts|live|v)\/([\w-]{11})/);if(m)id=m[2]}
+    return id&&/^[\w-]{11}$/.test(id)?{id,start:parseT(x.searchParams.get('t')||x.searchParams.get('start'))}:null}catch(e){return null}}
+const P={
+  t(){if(mode==='yt'&&yt&&yt.getCurrentTime)return yt.getCurrentTime()||0;if(mode==='file')return vid.currentTime||0;return 0},
+  dur(){if(mode==='yt'&&yt&&yt.getDuration)return yt.getDuration()||0;if(mode==='file')return vid.duration||0;return 0},
+  playing(){if(mode==='yt'&&yt&&yt.getPlayerState)return yt.getPlayerState()===1;if(mode==='file')return!vid.paused;return false},
+  play(){if(mode==='yt')yt?.playVideo?.();else if(mode==='file')vid.play().catch(()=>{})},
+  pause(){if(mode==='yt')yt?.pauseVideo?.();else if(mode==='file')vid.pause()},
+  toggle(){this.playing()?this.pause():this.play()},
+  seek(s){s=Math.max(0,s);if(mode==='yt')yt?.seekTo?.(s,true);else if(mode==='file')vid.currentTime=s},
+  rate(r){if(mode==='yt')yt?.setPlaybackRate?.(r);else if(mode==='file')vid.playbackRate=r}
+};
+const frame=()=>document.querySelector('.vbox iframe');
+window.onYouTubeIframeAPIReady=()=>{ytReady=true;if(pendingYT){const p=pendingYT;pendingYT=null;loadYT(p.id,p.start)}};
+{const sc=document.createElement('script');sc.src='https://www.youtube.com/iframe_api';sc.async=true;document.head.append(sc)}
+function showEmpty(on,msg,title){$('#empty').hidden=!on;if(msg)$('#emptyMsg').innerHTML=msg;if(title)$('#empty b').textContent=title}
+function loadYT(id,start){
+  mode='yt';vid.pause();vid.hidden=true;showEmpty(false);
+  if(!ytReady){pendingYT={id,start};return}
+  const f=frame();if(f)f.style.display='';
+  if(yt&&yt.cueVideoById){yt.cueVideoById({videoId:id,startSeconds:start||0});return}
+  const pv={start:Math.floor(start||0),rel:0,playsinline:1,controls:$('#ytCtl').checked?1:0,disablekb:1,iv_load_policy:3};
+  if(location.protocol!=='file:')pv.origin=location.origin;
+  yt=new YT.Player('yt',{videoId:id,playerVars:pv,events:{onReady:()=>P.rate(RATES[rateI]),onError:e=>ytErr(e.data,id)}});
+}
+function ytErr(code,id){const link=`<a href="https://www.youtube.com/watch?v=${esc(id)}" target="_blank" rel="noopener">open it on YouTube</a>`;
+  const why={2:'The link has a bad video ID.',5:'The browser could not play this video.',100:'The video is private or removed.',101:'The owner turned off embedding — '+link+', or download it and use Local file.',150:'The owner turned off embedding — '+link+', or download it and use Local file.',153:'YouTube refused the embed. Open this page from its web address (not as a file) and reload.'}[code]||('YouTube error '+code+'.');
+  showEmpty(true,why,"This video won't play here")}
+function loadVideo(m){videoFor=m.id+'|'+m.url;const p=parseYT(m.url);
+  if(p)loadYT(p.id,m.start!=null?Math.max(0,m.start-3):p.start);
+  else if(mode!=='file')showEmpty(true,'This match has no YouTube link. Edit it, or use Local file….','No video for this match')}
+function loadMatch(id){flush();curId=id;LS.set('scout-cur-'+teamId,id);mine.clear();others.clear();view=null;
+  unsubS?.();unsubS=onSnapshot(query(tcol('sheets'),where('matchId','==',id)),snap=>{
+    if(curId!==id)return;others.clear();
+    for(const d of snap.docs){const s=d.data();
+      if(s.scout===me.uid){if(!mine.has(d.id)||(!dirty.has(d.id)&&!d.metadata.hasPendingWrites))mine.set(d.id,s)}
+      else others.set(d.id,s)}
+    renderSlots();renderLog();tick()},err=>toast('Sync error: '+err.code));
+  const m=cur();renderAll();if(m)loadVideo(m);else{videoFor=null;showEmpty(true)}}
+
+/* ---------- data ---------- */
+const sheetOf=(s,u)=>u===me.uid?mine.get(key(s,u)):others.get(key(s,u));
+const vu=()=>view||me.uid;
+const evsOf=(s,u)=>sheetOf(s,u)?.events||[];
+function phaseOf(m,t){if(m.start==null)return'';const r=t-m.start;return r<0?'pre':r<AUTO?'auto':r<AUTO+TRANS?'trans':r<=MATCH?'tele':'post'}
+function stats(m,evIn,now){
+  const ev=[...evIn].sort((a,b)=>a.t-b.t);
+  const o={shot:0,made:0,tips:0,autoShot:0,autoMade:0,collect:0,launch:0,idle:0,disc:0,n:ev.length};
+  for(const e of ev){if(e.type==='make'||e.type==='miss'){o.shot++;const a=phaseOf(m,e.t)==='auto';if(a)o.autoShot++;if(e.type==='make'){o.made++;if(a)o.autoMade++}}if(e.type==='tip')o.tips++}
+  const st=ev.filter(e=>e.type.startsWith('st:'));if(!st.length)return o;
+  const last=ev[ev.length-1].t;
+  let end=m.start!=null?m.start+MATCH:Math.max(last,now??0);
+  if(now!=null&&m.start!=null)end=Math.min(end,Math.max(now,last));
+  const lo=m.start!=null?m.start:-Infinity;
+  st.forEach((e,i)=>{const a=Math.max(e.t,lo),b=Math.min(i+1<st.length?st[i+1].t:end,end);if(b<=a)return;let d=b-a;
+    if(m.start!=null){const ta=m.start+AUTO,tb=ta+TRANS;d-=Math.max(0,Math.min(b,tb)-Math.max(a,ta))}
+    o[e.type.slice(3)]+=d});
+  return o}
+function stateAt(ev,t){let r=null;for(const e of ev)if(e.type.startsWith('st:')&&e.t<=t&&(!r||e.t>=r.t))r=e;return r?r.type.slice(3):null}
+function myRobotSheet(){const m=cur(),k=key(slot,me.uid);let s=mine.get(k);
+  if(!s){s={matchId:m.id,slot,scout:me.uid,scoutName:me.name,team:m.teams?.[slot]||'',events:[],notes:''};mine.set(k,s)}return s}
+function add(type){const m=cur();if(!m){toast('Pick or add a match first');return}if(!mode){toast('Load a video first');return}
+  if(view&&view!==me.uid){view=null;renderSlots()}
+  const s=myRobotSheet();s.events.push({id:uid(),t:+P.t().toFixed(2),type,at:Date.now()});markDirty(key(slot,me.uid));
+  renderLog();renderViewSel();tick();
+  const b=document.querySelector(`[data-a="${type}"]`);if(b){b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),150)}}
+function undo(){let best=null,bk=null;
+  for(const[k,s]of mine)for(const e of s.events)if(!best||e.at>best.at){best=e;bk=k}
+  if(!best){toast('Nothing of yours to undo in this match');return}
+  const s=mine.get(bk);s.events=s.events.filter(e=>e!==best);markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
+function markStart(){const m=cur();if(!m||!mode){toast('Load a match first');return}
+  const t=+P.t().toFixed(2);m.start=t;updateDoc(mref(m.id),{start:t}).catch(e=>toast('Could not save start: '+e.code));
+  videoFor=m.id+'|'+m.url;tick();toast('Start set at '+fmt(t)+' video time, for the whole team')}
+function setSlot(s){slot=s;view=null;renderSlots();renderLog();tick()}
+
+/* ---------- render ---------- */
+function renderTitle(){const m=cur();$('#matchTitle').textContent=(teamId?'Team '+teamId+' · ':'')+(m?[m.event,m.label].filter(Boolean).join(' · '):'No match loaded')}
+function renderViewSel(){const m=cur(),sel=$('#viewSel');if(!m||!me){sel.innerHTML='<option>—</option>';sel.disabled=true;$('#roNote').hidden=true;return}
+  const opts=[{u:me.uid,n:'Your entries',c:evsOf(slot,me.uid).length}];
+  for(const s of others.values())if(s.slot===slot)opts.push({u:s.scout,n:s.scoutName||'Teammate',c:s.events?.length||0});
+  if(view&&!opts.some(o=>o.u===view))view=null;
+  sel.disabled=opts.length<2;sel.innerHTML=opts.map(o=>`<option value="${esc(o.u)}" ${o.u===vu()?'selected':''}>${esc(o.n)} (${o.c})</option>`).join('');
+  $('#roNote').hidden=vu()===me.uid}
+function renderSlots(){const m=cur();
+  $('#slots').innerHTML=SLOTS.map((s,i)=>`<button class="slot ${s[0]} ${s===slot?'on':''}" data-s="${s}"><small>${SN[s]} · ${i+1}</small><b>${esc(m?.teams?.[s]||'—')}</b></button>`).join('');
+  const tn=m?.teams?.[slot];$('#notesFor').textContent=SN[slot]+(tn?' · '+tn:'');
+  $('#stripTitle').textContent='Match timeline · '+SN[slot]+(tn?' ('+tn+')':'');
+  renderViewSel();
+  const n=$('#notes');if(document.activeElement!==n){n.value=me&&m?(sheetOf(slot,vu())?.notes||''):''}
+  n.disabled=!m||!me||vu()!==me.uid}
+$('#states').innerHTML=Object.entries(ST).map(([k,v])=>`<button class="st" data-a="st:${k}" style="--c:${v.c}"><kbd>${v.k}</kbd><span class="sn">${v.n}</span><span class="ss" id="ss-${k}">0s</span></button>`).join('');
+function renderQueue(){const f=$('#qFilter').value.trim().toLowerCase();
+  const list=matches.filter(m=>!f||[m.event,m.label,...SLOTS.map(s=>m.teams?.[s])].join(' ').toLowerCase().includes(f));
+  $('#qCount').textContent=matches.length?matches.length+' matches':'';
+  if(!list.length){$('#qList').innerHTML=`<li class="qempty">${matches.length?'No matches match that filter.':'No matches yet. Add one, or bulk-paste a list of timestamped links. Everyone on the team sees this queue.'}</li>`;return}
+  $('#qList').innerHTML=list.slice().reverse().map(m=>{
+    const tms=SLOTS.map(s=>{const sc=Object.values(m.scouted?.[s]||{});return`<span class="tm ${s[0]} ${sc.length?'':'dim'}" title="${esc(sc.length?'Scouted by '+sc.join(', '):'Not scouted yet')}">${esc(m.teams?.[s]||SN[s])}</span>`}).join('');
+    const nS=new Set(SLOTS.flatMap(s=>Object.keys(m.scouted?.[s]||{}))).size;
+    return`<li class="q ${m.id===curId?'on':''}" data-id="${esc(m.id)}"><button class="qmain"><span class="ql">${esc(m.label)}</span><span class="qe">${esc(m.event)}</span>${tms}<span class="qx">${nS?nS+' scout'+(nS>1?'s':''):'not scouted'}${m.start!=null?' · start ✓':''}</span></button><button class="qedit">Edit</button>${isAdmin?'<button class="qdel" aria-label="Delete">×</button>':''}</li>`}).join('')}
+function renderLog(){const m=cur();if(!m||!me){$('#log').innerHTML='<li class="muted">—</li>';return}
+  const own=vu()===me.uid,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t).slice(0,80);
+  $('#log').innerHTML=ev.length?ev.map(e=>{const ph=phaseOf(m,e.t);const c=m.start!=null?(e.t<m.start?'−':'')+fmt(Math.abs(e.t-m.start)):fmt(e.t);
+    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}<span class="ph">${ph==='trans'?'transition':ph}</span></span>${own?`<button data-del="${esc(e.id)}">Delete</button>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
+function renderStrip(m,ev,now){const el=$('#strip');
+  if(!m||m.start==null){el.innerHTML='<div class="strip-empty">Press <kbd>T</kbd>&nbsp;at the start buzzer to anchor the match clock</div>';return}
+  const S=m.start,E=S+MATCH,pc=t=>((Math.min(Math.max(t,S),E)-S)/MATCH*100).toFixed(2)+'%';
+  ev=[...ev].sort((a,b)=>a.t-b.t);const st=ev.filter(e=>e.type.startsWith('st:')),lastT=ev.length?ev[ev.length-1].t:S;
+  let h=`<div class="zone" style="left:${pc(S+AUTO)};width:${(TRANS/MATCH*100).toFixed(2)}%"></div>`;
+  st.forEach((e,i)=>{const a=Math.max(e.t,S),b=Math.min(i+1<st.length?st[i+1].t:Math.max(now,lastT),E);
+    if(b>a)h+=`<div class="seg" style="left:${pc(a)};width:${((b-a)/MATCH*100).toFixed(2)}%;background:${ST[e.type.slice(3)]?.c||'gray'}"></div>`});
+  ev.filter(e=>!e.type.startsWith('st:')).forEach(e=>h+=`<i class="tick ${esc(e.type)}" style="left:${pc(e.t)}"></i>`);
+  h+=`<b id="head" style="left:${pc(now)}"></b>`;el.innerHTML=h}
+function renderAll(){renderTitle();renderSlots();renderQueue();renderLog();tick()}
+function rowSheet(s){if(sheetOf(s,vu())?.events?.length)return sheetOf(s,vu());if(mine.get(key(s,me.uid))?.events?.length)return mine.get(key(s,me.uid));
+  for(const x of others.values())if(x.slot===s&&x.events?.length)return x;return null}
+function tick(){const m=cur(),now=P.t(),d=P.dur();
+  if(!dragging&&d){$('#seek').max=d;$('#seek').value=now}
+  $('#vt').textContent=fmt(now)+' / '+fmt(d);$('#playBtn').textContent=P.playing()?'Pause':'Play';
+  let clock='',phase='';
+  if(m&&m.start!=null){const r=now-m.start;
+    if(r<0){clock='−'+fmt(-r);phase='Pre-match'}else if(r<AUTO){clock=fmt(AUTO-r);phase='AUTO'}
+    else if(r<AUTO+TRANS){clock=fmt(AUTO+TRANS-r);phase='Transition'}
+    else if(r<=MATCH){const left=MATCH-r;clock=fmt(left);phase=left<=60?'TeleOp · endgame':'TeleOp'}else{clock='0:00';phase='Final'}}
+  else if(m&&mode)phase='Press T at start';
+  $('#hudClock').textContent=clock;$('#hudPhase').textContent=phase;
+  if(!m||!me){$('#hudState').textContent='';renderStrip(null);$('#sumBody').innerHTML='';return}
+  const ev=evsOf(slot,vu()),cs=stateAt(ev,now);
+  $('#hudState').textContent=mode?SN[slot]+(cs?' · '+ST[cs].n:''):'';$('#hudState').style.borderLeftColor=cs?ST[cs].c:'transparent';
+  document.querySelectorAll('.st').forEach(b=>b.classList.toggle('on',b.dataset.a==='st:'+cs));
+  const o=stats(m,ev,now);
+  $('#nMade').textContent=o.made;$('#nShot').textContent=' / '+o.shot;$('#nPct').textContent=o.shot?Math.round(o.made/o.shot*100)+'%':'–';
+  $('#nAuto').textContent=o.autoShot?' auto '+o.autoMade+'/'+o.autoShot:'';$('#nTips').textContent=o.tips;
+  for(const k in ST)$('#ss-'+k).textContent=secs(o[k]);
+  $('#sumBody').innerHTML=SLOTS.map(s=>{const sh=rowSheet(s),x=stats(m,sh?.events||[],now);
+    const who=sh?(sh.scout===me.uid?'you':(sh.scoutName||'').split(' ')[0]):'';
+    return`<tr class="${s===slot?'on':''}"><td><span class="dot" style="background:var(--${s[0]==='r'?'red':'blue'})"></span>${esc(m.teams?.[s]||SN[s])}${who?`<small>${esc(who)}</small>`:''}</td><td class="num">${x.made}/${x.shot}</td><td class="num">${x.shot?Math.round(x.made/x.shot*100):'–'}</td><td class="num">${x.tips}</td><td class="num">${secs(x.collect)}</td><td class="num">${secs(x.launch)}</td><td class="num">${secs(x.disc)}</td></tr>`}).join('');
+  renderStrip(m,ev,now)}
+setInterval(tick,200);
+
+/* ---------- export / import ---------- */
+const cell=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const csv=rows=>rows.map(r=>r.map(cell).join(',')).join('\n');
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
+const stamp=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+async function allData(){flush();toast('Gathering team data…');
+  const [ms,ss]=await Promise.all([getDocs(tcol('matches')),getDocs(tcol('sheets'))]);
+  const mm=new Map(ms.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
+  return{mm,sheets:ss.docs.map(d=>d.data()).filter(s=>mm.has(s.matchId))}}
+const r1=v=>Math.round(v*10)/10;
+document.querySelector('details.menu').addEventListener('click',e=>{if(e.target.closest('button'))e.currentTarget.open=false});
+$('#expSum').onclick=async()=>{try{const{mm,sheets}=await allData();
+  const r=[['event','match','slot','alliance','team','scout','pollen_shot','pollen_made','accuracy_pct','auto_shot','auto_made','teleop_shot','teleop_made','hive_tips','collect_s','launch_s','other_s','disconnected_s','start_marked','notes','video']];
+  for(const s of sheets){if(!s.events?.length&&!s.notes)continue;const m=mm.get(s.matchId),x=stats(m,s.events||[],null);
+    r.push([m.event,m.label,SN[s.slot],s.slot[0]==='r'?'red':'blue',m.teams?.[s.slot]||s.team||'',s.scoutName,x.shot,x.made,x.shot?Math.round(x.made/x.shot*100):'',x.autoShot,x.autoMade,x.shot-x.autoShot,x.made-x.autoMade,x.tips,r1(x.collect),r1(x.launch),r1(x.idle),r1(x.disc),m.start!=null?'yes':'no',s.notes||'',m.url||''])}
+  if(r.length<2){toast('Nothing scouted yet');return}dl(`team${teamId}-robot-matches-${stamp()}.csv`,csv(r),'text/csv')}catch(e){toast('Export failed: '+(e.code||e.message))}};
+$('#expEv').onclick=async()=>{try{const{mm,sheets}=await allData();const r=[['event','match','slot','team','scout','type','video_s','match_s','phase']];
+  for(const s of sheets){const m=mm.get(s.matchId);[...(s.events||[])].sort((a,b)=>a.t-b.t).forEach(e=>r.push([m.event,m.label,SN[s.slot],m.teams?.[s.slot]||'',s.scoutName,e.type.replace('st:','state_'),e.t,m.start!=null?(e.t-m.start).toFixed(2):'',phaseOf(m,e.t)]))}
+  if(r.length<2){toast('No events yet');return}dl(`team${teamId}-events-${stamp()}.csv`,csv(r),'text/csv')}catch(e){toast('Export failed: '+(e.code||e.message))}};
+$('#expTeam').onclick=async()=>{try{const{mm,sheets}=await allData();
+  const rm=new Map();/* one record per robot-match: if several scouts covered it, use the most complete sheet */
+  for(const s of sheets){if(!s.events?.length)continue;const m=mm.get(s.matchId),tn=(m.teams?.[s.slot]||s.team||'').trim();if(!tn)continue;
+    const k=s.matchId+'|'+s.slot,prev=rm.get(k);if(!prev||s.events.length>prev.n)rm.set(k,{tn,n:s.events.length,list:[stats(m,s.events,null)]})}
+  const F=['shot','made','autoShot','autoMade','tips','collect','launch','disc'],teams=new Map();
+  for(const{tn,list}of rm.values()){const avg={};F.forEach(f=>avg[f]=list.reduce((a,x)=>a+x[f],0)/list.length);
+    const t=teams.get(tn)||teams.set(tn,{n:0,dc:0,sum:Object.fromEntries(F.map(f=>[f,0]))}).get(tn);t.n++;if(avg.disc>0)t.dc++;F.forEach(f=>t.sum[f]+=avg[f])}
+  const r=[['team','matches_scouted','avg_pollen_shot','avg_pollen_made','accuracy_pct','avg_auto_made','avg_hive_tips','avg_collect_s','avg_launch_s','avg_disconnected_s','matches_with_disconnect']];
+  [...teams.entries()].sort((a,b)=>b[1].sum.made/b[1].n-a[1].sum.made/a[1].n).forEach(([tn,t])=>{const a=f=>r1(t.sum[f]/t.n);
+    r.push([tn,t.n,a('shot'),a('made'),t.sum.shot?Math.round(t.sum.made/t.sum.shot*100):'',a('autoMade'),a('tips'),a('collect'),a('launch'),a('disc'),t.dc])});
+  if(r.length<2){toast('No scouted robots with team numbers yet');return}dl(`team${teamId}-averages-${stamp()}.csv`,csv(r),'text/csv')}catch(e){toast('Export failed: '+(e.code||e.message))}};
+$('#impBtn').onclick=()=>$('#impFile').click();
+$('#impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!teamId)return;
+  let d;try{d=JSON.parse(await f.text());if(!Array.isArray(d.matches))throw 0}catch(err){toast('That file is not a backup from the local version');return}
+  let b=writeBatch(db),ops=0,nm=0,base=Date.now();const commits=[];
+  const push=(r,data)=>{b.set(r,data);if(++ops>=400){commits.push(b.commit());b=writeBatch(db);ops=0}};
+  d.matches.forEach((m,i)=>{if(!m||!Array.isArray(m.events))return;const r=doc(tcol('matches'));const scouted={};
+    for(const s of SLOTS){const ev=m.events.filter(x=>x.slot===s).map(({id,t,type,at})=>({id:String(id),t:+t,type:String(type),at:+at||base}));const notes=m.notes?.[s]||'';
+      if(!ev.length&&!notes)continue;scouted[s]={[me.uid]:me.name};
+      push(sref(`${r.id}_${s}_${me.uid}`),{matchId:r.id,slot:s,scout:me.uid,scoutName:me.name,team:m.teams?.[s]||'',events:ev,notes,updatedAt:serverTimestamp()})}
+    push(r,{event:String(m.event||''),label:String(m.label||'Match'),url:String(m.url||''),teams:Object.fromEntries(SLOTS.map(s=>[s,String(m.teams?.[s]||'')])),start:m.start??null,created:base+i,createdBy:me.uid,scouted});nm++});
+  if(ops)commits.push(b.commit());pending=true;setSync();toast(`Importing ${nm} matches…`);
+  try{await Promise.all(commits);toast(`Imported ${nm} matches into the team queue`)}catch(err){toast('Import failed: '+err.code)}pending=false;setSync()};
+
+/* ---------- dialogs ---------- */
+const F=$('#mform').elements;
+function openDlg(m){if(!me)return;editing=m?.id||null;F.event.value=m?m.event:(LS.get('scout-event')||'');F.label.value=m?.label||'';F.url.value=m?.url||'';
+  SLOTS.forEach(s=>F[s].value=m?.teams?.[s]||'');$('#urlErr').textContent='';$('#dlgTitle').textContent=m?'Edit match':'New match';$('#dlg').showModal();F.label.focus()}
+$('#mform').addEventListener('submit',e=>{e.preventDefault();const url=F.url.value.trim();
+  if(url&&!parseYT(url)){$('#urlErr').textContent="That doesn't look like a YouTube link.";return}
+  const data={event:F.event.value.trim(),label:F.label.value.trim()||('Match '+(matches.length+1)),url,teams:Object.fromEntries(SLOTS.map(s=>[s,F[s].value.trim()]))};
+  LS.set('scout-event',data.event);$('#dlg').close();
+  if(editing){const m=matches.find(x=>x.id===editing);Object.assign(m,data);updateDoc(mref(editing),data).catch(err=>toast('Save failed: '+err.code));
+    if(editing===curId){renderAll();if(videoFor!==m.id+'|'+m.url)loadVideo(m)}else renderQueue()}
+  else{const r=doc(tcol('matches'));const m={...data,start:null,created:Date.now(),createdBy:me.uid,scouted:{}};
+    setDoc(r,m).catch(err=>toast('Save failed: '+err.code));matches.push({id:r.id,...m});loadMatch(r.id)}});
+$('#dlgCancel').onclick=()=>$('#dlg').close();
+const B=$('#bform').elements;
+$('#bulkBtn').onclick=()=>{if(!me)return;B.event.value=LS.get('scout-event')||'';B.lines.value='';$('#bulkErr').textContent='';$('#bulk').showModal();B.lines.focus()};
+$('#bulkCancel').onclick=()=>$('#bulk').close();
+$('#bform').addEventListener('submit',e=>{e.preventDefault();const bad=[];const b=writeBatch(db);let n=0,first=null,base=Date.now();
+  B.lines.value.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{const[u,...rest]=l.split(/\s+/);
+    if(!parseYT(u)){bad.push(l);return}const r=doc(tcol('matches'));first??=r.id;
+    b.set(r,{event:B.event.value.trim(),label:rest.join(' ')||('Match '+(matches.length+n+1)),url:u,teams:{r1:'',r2:'',b1:'',b2:''},start:null,created:base+n,createdBy:me.uid,scouted:{}});n++});
+  if(bad.length)$('#bulkErr').textContent=bad.length+' line(s) skipped — no YouTube link: '+bad[0].slice(0,60);
+  if(n){LS.set('scout-event',B.event.value.trim());b.commit().catch(err=>toast('Save failed: '+err.code));if(!bad.length)$('#bulk').close();toast('Added '+n+' matches to the team queue')}});
+$('#helpBtn').onclick=()=>$('#help').showModal();$('#helpClose').onclick=()=>$('#help').close();
+$('#teamBtn').onclick=async()=>{if(!me)return;$('#tTitle').textContent='Team '+teamId;$('#tName').value=me.name;$('#tMsg').textContent='';$('#tNewCode').value='';
+  $('#tAdmin').hidden=!isAdmin;$('#tCode').textContent=teamDoc.joinCode||'';$('#tMembers').innerHTML='<li class="muted">Loading…</li>';$('#teamDlg').showModal();
+  try{const ms=await getDocs(tcol('members'));$('#tMembers').innerHTML=ms.docs.map(d=>{const x=d.data();
+    return`<li><span>${esc(x.name)}${(teamDoc.admins||[]).includes(d.id)?' <small class="muted">mentor</small>':''}</span><span class="muted">${esc(x.email)}</span></li>`}).join('')}
+  catch(e){$('#tMembers').innerHTML='<li class="muted">Could not load members.</li>'}};
+$('#tClose').onclick=()=>$('#teamDlg').close();
+$('#tOut').onclick=()=>{$('#teamDlg').close();flush();LS.set('scout-team','');signOut(auth)};
+$('#tSave').onclick=async()=>{const n=$('#tName').value.trim(),c=$('#tNewCode').value.trim();
+  if(!n){$('#tMsg').textContent='Enter your name.';return}if(c&&c.length<6){$('#tMsg').textContent='Join codes need 6+ characters.';return}
+  try{if(n!==me.name){me.name=n;LS.set('scout-name',n);await updateDoc(doc(db,'teams',teamId,'members',me.uid),{name:n});for(const s of mine.values())s.scoutName=n}
+    if(c&&isAdmin){await updateDoc(doc(db,'teams',teamId),{joinCode:c});teamDoc.joinCode=c}
+    $('#teamDlg').close();toast('Saved')}catch(e){$('#tMsg').textContent='Could not save: '+(e.code||e.message)}};
+
+/* ---------- wiring ---------- */
+$('#newBtn').onclick=()=>openDlg(null);$('#emptyNew').onclick=()=>openDlg(null);
+$('#playBtn').onclick=()=>P.toggle();$('#shield').onclick=()=>P.toggle();
+$('#back5').onclick=()=>P.seek(P.t()-5);$('#fwd5').onclick=()=>P.seek(P.t()+5);
+function setRate(i){rateI=Math.max(0,Math.min(RATES.length-1,i));P.rate(RATES[rateI]);$('#rateBtn').textContent=RATES[rateI]+'×'}
+$('#rateBtn').onclick=()=>setRate(rateI+1>=RATES.length?0:rateI+1);
+$('#startBtn').onclick=markStart;
+const goStart=()=>{const m=cur();if(m?.start!=null)P.seek(m.start-3);else toast('Mark the start first (T)')};$('#goStart').onclick=goStart;
+$('#undoBtn').onclick=undo;
+$('#qFilter').addEventListener('input',renderQueue);
+$('#viewSel').addEventListener('change',e=>{view=e.target.value===me.uid?null:e.target.value;e.target.blur();renderSlots();renderLog();tick()});
+$('#seek').addEventListener('input',e=>{dragging=true;$('#vt').textContent=fmt(+e.target.value)+' / '+fmt(P.dur())});
+$('#seek').addEventListener('change',e=>{P.seek(+e.target.value);dragging=false;e.target.blur()});
+$('#ytCtl').onchange=e=>{$('#shield').classList.toggle('off',e.target.checked);e.target.blur();
+  if(e.target.checked)toast('Clicks now go to YouTube — click outside the video before using keys')};
+$('#localBtn').onclick=()=>$('#localFile').click();
+$('#localFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  if(mode==='yt')yt?.pauseVideo?.();const fr=frame();if(fr)fr.style.display='none';
+  vid.src=URL.createObjectURL(f);vid.hidden=false;mode='file';showEmpty(false);P.rate(RATES[rateI]);
+  const m=cur();if(m&&m.start!=null)vid.addEventListener('loadedmetadata',()=>P.seek(m.start-3),{once:true});
+  toast('Playing '+f.name+' on this device only')};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!b.closest('dialog,#gate'))b.blur();
+  const a=e.target.closest('[data-a]');if(a)add(a.dataset.a);
+  const s=e.target.closest('[data-s]');if(s)setSlot(s.dataset.s);
+  const lt=e.target.closest('.lt');if(lt){P.seek(+lt.dataset.t-2);P.play()}
+  const del=e.target.closest('[data-del]');if(del){const k=key(slot,me.uid),sh=mine.get(k);if(sh){sh.events=sh.events.filter(x=>x.id!==del.dataset.del);markDirty(k);renderLog();renderViewSel();tick()}}
+  const q=e.target.closest('.q');if(q){const m=matches.find(x=>x.id===q.dataset.id);if(!m)return;
+    if(e.target.closest('.qedit'))openDlg(m);
+    else if(e.target.closest('.qdel')){if(confirm(`Delete ${m.label} and everyone's entries for it? This can't be undone.`))delMatch(m)}
+    else if(e.target.closest('.qmain')&&m.id!==curId)loadMatch(m.id)}});
+async function delMatch(m){try{const ss=await getDocs(query(tcol('sheets'),where('matchId','==',m.id)));const b=writeBatch(db);
+  ss.docs.forEach(d=>b.delete(d.ref));b.delete(mref(m.id));await b.commit();if(curId===m.id){curId=null;videoFor=null;unsubS?.();mine.clear();others.clear();P.pause();showEmpty(true)}toast('Deleted '+m.label)}
+  catch(e){toast('Delete failed: '+(e.code||e.message))}}
+$('#strip').addEventListener('click',e=>{const m=cur();if(!m||m.start==null)return;const r=e.currentTarget.getBoundingClientRect();P.seek(m.start+(e.clientX-r.left)/r.width*MATCH)});
+$('#notes').addEventListener('input',e=>{if(!cur()||!me)return;const s=myRobotSheet();s.notes=e.target.value;markDirty(key(slot,me.uid))});
+$('#notes').addEventListener('keydown',e=>{if(e.key==='Escape')e.target.blur()});
+document.addEventListener('keydown',e=>{
+  if(!$('#gate').hidden||!me)return;
+  if(e.target.closest&&e.target.closest('input,textarea,select,dialog'))return;
+  if(e.metaKey||e.ctrlKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(e.repeat&&!k.startsWith('arrow')){if(k.length===1||k==='backspace')e.preventDefault();return}
+  let h=true;
+  switch(k){
+    case' ':P.toggle();break;
+    case'arrowleft':P.seek(P.t()-(e.shiftKey?1:5));break;
+    case'arrowright':P.seek(P.t()+(e.shiftKey?1:5));break;
+    case'[':setRate(rateI-1);break;case']':setRate(rateI+1);break;
+    case't':markStart();break;case'g':goStart();break;
+    case'1':case'2':case'3':case'4':setSlot(SLOTS[+k-1]);break;
+    case'a':add('st:collect');break;case's':add('st:launch');break;case'd':add('st:idle');break;case'f':add('st:disc');break;
+    case'j':add('miss');break;case'k':add('make');break;case'l':add('tip');break;
+    case'z':case'backspace':undo();break;
+    case'?':$('#help').showModal();break;
+    default:h=false}
+  if(h)e.preventDefault()});
+</script>
+</body>
+</html>
