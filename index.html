@@ -16,6 +16,8 @@ window.FIREBASE_CONFIG = {
   messagingSenderId: "630014993595",
   appId: "1:630014993595:web:5bd503455c18f0dbb0759e"
 };
+/* YouTube Data API key for "Find matches". Restricted to this site and to the YouTube API only. */
+window.YT_API_KEY = "AIzaSyBwEKo3Q7RXBlGglCanQDMBK1EtT_O4gO8";
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
@@ -68,6 +70,7 @@ details.menu div button:hover{background:var(--soft)}
   <div class="hdr-btns">
     <span id="sync" class="pill ok">All synced</span>
     <button id="newBtn">+ Match</button>
+    <button id="findBtn" class="tbtn-accent">Find matches</button>
     <button id="bulkBtn">Bulk add links</button>
     <details class="menu"><summary>Export / import</summary><div>
       <button id="expTeam">Team averages CSV</button>
@@ -326,6 +329,39 @@ dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-ser
     <div class="dbtns"><button type="button" id="bulkCancel">Cancel</button><button class="tbtn-accent" type="submit">Add to team queue</button></div>
   </form>
 </dialog>
+<style>
+#findDlg{width:min(860px,96vw)}
+.frow{display:grid;grid-template-columns:110px 170px minmax(0,1fr);gap:10px;align-items:end}
+.frow select,.fsrc input{border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:var(--bg);font-size:16px;width:100%}
+.fstat{font-size:14px;color:var(--mute);min-height:1.4em;margin:6px 0}
+.flist{list-style:none;margin:8px 0;padding:0;max-height:50vh;overflow:auto;border-top:1px solid var(--line)}
+.flist li{display:grid;grid-template-columns:auto 64px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 2px;border-bottom:1px solid var(--line)}
+.flist input[type=checkbox]{width:20px;height:20px}
+.flist .fl{font:700 20px/1 "Barlow Condensed",sans-serif}
+.flist .fm{font-size:14px}.flist .fm small{display:block;color:var(--mute)}
+.flist .fv{font-size:13px;color:var(--mute)}.flist .fv a{color:inherit}
+.badge{font-size:12px;font-weight:700;padding:2px 7px;border-radius:99px;white-space:nowrap}
+.badge.vid{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.badge.chap{background:color-mix(in srgb,var(--blue) 18%,transparent);color:var(--blue)}
+.badge.stream{background:color-mix(in srgb,var(--pollen) 30%,transparent)}
+.badge.none{background:var(--soft);color:var(--mute)}
+.badge.have{background:var(--soft)}
+@media(max-width:600px){.frow{grid-template-columns:1fr 1fr}.frow .fev{grid-column:1/-1}.flist li{grid-template-columns:auto 48px minmax(0,1fr)}.flist li .badge{grid-column:3}}
+</style>
+<dialog id="findDlg">
+  <h3>Find a team's matches</h3>
+  <p class="muted" style="margin:0 0 10px">Looks up the team's matches on FTCScout, then searches the event's YouTube channel for a video of each match. Livestream timestamps are estimated from the official match start times. Press <kbd>T</kbd> on any one match from a stream to correct all of them.</p>
+  <div class="frow">
+    <label class="fld"><span>Team</span><input id="fTeam" inputmode="numeric" placeholder="9879"></label>
+    <label class="fld"><span>Season</span><select id="fSeason"><option value="2026">2026–27 BIOBUZZ</option><option value="2025">2025–26 DECODE</option></select></label>
+    <label class="fld fev"><span>Event</span><select id="fEvent"><option value="">Enter a team number</option></select></label>
+  </div>
+  <label class="fld fsrc"><span>Extra YouTube channel, playlist or video (optional)</span><input id="fSrc" placeholder="Use this if the event's stream isn't listed on FTCScout"></label>
+  <div class="dbtns" style="justify-content:flex-start;margin-top:0"><button class="tbtn-accent" id="fGo">Find matches</button><label class="chk"><input type="checkbox" id="fWide"> Also search all of YouTube (uses more daily quota)</label></div>
+  <div class="fstat" id="fStat"></div>
+  <ul class="flist" id="fList"></ul>
+  <div class="dbtns"><button type="button" id="fClose">Close</button><button class="tbtn-accent" id="fImport" disabled>Import selected</button></div>
+</dialog>
 <dialog id="teamDlg">
   <h3 id="tTitle">Team</h3>
   <label class="fld"><span>Your name</span><input id="tName"></label>
@@ -500,7 +536,8 @@ function loadMatch(id){flush();curId=id;LS.set('scout-cur-'+teamId,id);mine.clea
       if(s.scout===me.uid){if(!mine.has(d.id)||(!dirty.has(d.id)&&!d.metadata.hasPendingWrites))mine.set(d.id,s)}
       else others.set(d.id,s)}
     renderSlots();renderLog();tick()},err=>toast('Sync error: '+err.code));
-  const m=cur();renderAll();if(m)loadVideo(m);else{videoFor=null;showEmpty(true)}}
+  const m=cur();if(m?.focus){const fs=SLOTS.find(s=>String(m.teams?.[s])===String(m.focus));if(fs)slot=fs}
+  renderAll();if(m)loadVideo(m);else{videoFor=null;showEmpty(true)}}
 
 /* ---------- data ---------- */
 const sheetOf=(s,u)=>u===me.uid?mine.get(key(s,u)):others.get(key(s,u));
@@ -533,8 +570,16 @@ function undo(){let best=null,bk=null;
   if(!best){toast('Nothing of yours to undo in this match');return}
   const s=mine.get(bk);s.events=s.events.filter(e=>e!==best);markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
 function markStart(){const m=cur();if(!m||!mode){toast('Load a match first');return}
-  const t=+P.t().toFixed(2);m.start=t;updateDoc(mref(m.id),{start:t}).catch(e=>toast('Could not save start: '+e.code));
-  videoFor=m.id+'|'+m.url;tick();toast('Start set at '+fmt(t)+' video time, for the whole team')}
+  const t=+P.t().toFixed(2),old=m.start,wasAuto=!!m.startAuto;m.start=t;m.startAuto=false;
+  updateDoc(mref(m.id),{start:t,startAuto:false}).catch(e=>toast('Could not save start: '+e.code));
+  videoFor=m.id+'|'+m.url;tick();
+  /* Calibrate: other auto-timed matches from the same stream shift by the same amount */
+  const vidId=parseYT(m.url)?.id,d=t-(old??t);
+  const sibs=wasAuto&&old!=null&&vidId&&Math.abs(d)>=0.5?matches.filter(x=>x.id!==m.id&&x.startAuto&&x.start!=null&&parseYT(x.url)?.id===vidId):[];
+  if(sibs.length){const b=writeBatch(db);for(const x of sibs){x.start=+(x.start+d).toFixed(2);b.update(mref(x.id),{start:x.start})}
+    b.commit().catch(e=>toast('Could not shift the other matches: '+e.code));
+    toast(`Start set. Shifted ${sibs.length} other match${sibs.length>1?'es':''} from this stream by ${d>0?'+':''}${Math.round(d)} s`)}
+  else toast('Start set at '+fmt(t)+' video time, for the whole team')}
 function setSlot(s){slot=s;view=null;renderSlots();renderLog();tick()}
 
 /* ---------- render ---------- */
@@ -679,6 +724,132 @@ $('#tSave').onclick=async()=>{const n=$('#tName').value.trim(),c=$('#tNewCode').
   try{if(n!==me.name){me.name=n;LS.set('scout-name',n);await updateDoc(doc(db,'teams',teamId,'members',me.uid),{name:n});for(const s of mine.values())s.scoutName=n}
     if(c&&isAdmin){await updateDoc(doc(db,'teams',teamId),{joinCode:c});teamDoc.joinCode=c}
     $('#teamDlg').close();toast('Saved')}catch(e){$('#tMsg').textContent='Could not save: '+(e.code||e.message)}};
+
+/* ---------- find matches (FTCScout + YouTube) ---------- */
+const FS='https://api.ftcscout.org/rest/v1';
+const YTK=()=>window.YT_API_KEY||'';
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(`FTCScout answered ${r.status}`);return r.json()}
+async function ytApi(path,params){if(!YTK())throw new Error('No YouTube API key in this page');
+  const r=await fetch(`https://www.googleapis.com/youtube/v3/${path}?`+new URLSearchParams({...params,key:YTK()}));const d=await r.json();
+  if(d.error)throw new Error('YouTube: '+(d.error.errors?.[0]?.reason==='quotaExceeded'?'daily search limit reached, try again tomorrow':d.error.message));return d}
+const isoDur=s=>{const m=/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s||'');return m?(+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0):0};
+const hms=s=>{s=Math.max(0,Math.round(s));return(s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0')};
+const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const STOP=new Set(['ftc','first','tech','challenge','qualifier','qualifying','tournament','league','meet','event','the','and','of','at','in','championship','state','robotics','scrimmage','arkansas','texas','oklahoma','missouri','2025','2026','2027']);
+/* FTCScout match → the key used in video titles: Q12, P3 (double-elim series), F1 */
+function fsKey(m){return m.tournamentLevel==='Quals'?'Q'+m.id:m.tournamentLevel==='Finals'?'F'+(m.id%1000||1):m.tournamentLevel==='DoubleElim'?'P'+m.series:'X'+m.id}
+function titleKey(t){t=' '+String(t||'')+' ';let m;
+  if(m=t.match(/(?:^|[^a-z])(?:q|qm|quals?|qualifications?|qualification\s+match)\s*#?\s*(\d{1,3})(?!\d)/i))return'Q'+(+m[1]);
+  if(m=t.match(/(?:^|[^a-z])(?:f|finals?|final\s+match)\s*#?\s*(\d)(?!\d)/i))return'F'+(+m[1]);
+  if(m=t.match(/(?:^|[^a-z])(?:p|pm|playoffs?|playoff\s+match|elims?|eliminations?|m|match)\s*#?\s*(\d{1,2})(?!\d)/i))return'P'+(+m[1]);
+  return null}
+function chapters(desc){const out={};for(const line of String(desc||'').split('\n')){const m=line.match(/((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—|:)\]]?\s*(.*)$/);if(!m)continue;
+  const k=titleKey(m[2]||line.replace(m[1],''));if(!k)continue;const p=m[1].split(':').map(Number);out[k]=p.reduce((a,b)=>a*60+b,0)}return out}
+function ytRef(u){u=String(u||'').trim();if(!u)return null;
+  try{const x=new URL(/^https?:/.test(u)?u:'https://'+u);if(!/youtu/.test(x.hostname))return null;
+    const list=x.searchParams.get('list');if(list)return{playlist:list};
+    const v=parseYT(u);if(v)return{video:v.id};
+    let m=x.pathname.match(/^\/(@[\w.-]+)/);if(m)return{handle:m[1]};
+    m=x.pathname.match(/^\/channel\/(UC[\w-]{22})/);if(m)return{channel:m[1]};
+    m=x.pathname.match(/^\/(?:c|user)\/([\w.-]+)/);if(m)return{handle:'@'+m[1]};
+  }catch(e){}return null}
+async function uploadsOf(ref){const q=ref.handle?{forHandle:ref.handle}:{id:ref.channel};
+  const d=await ytApi('channels',{part:'contentDetails,snippet',...q});const c=d.items?.[0];
+  return c?{pl:c.contentDetails.relatedPlaylists.uploads,name:c.snippet.title}:null}
+async function playlistIds(pl,from,to,stat){const ids=[];let tok='',pages=0;
+  while(pages++<12){const d=await ytApi('playlistItems',{part:'contentDetails',playlistId:pl,maxResults:50,...(tok?{pageToken:tok}:{})});
+    let older=0;for(const it of d.items||[]){const t=Date.parse(it.contentDetails.videoPublishedAt||0);if(t<from)older++;else if(t<=to)ids.push(it.contentDetails.videoId)}
+    stat(`Scanning channel uploads… ${ids.length} videos in the event window`);
+    if(!d.nextPageToken||older>=(d.items||[]).length)break;tok=d.nextPageToken}
+  return ids}
+async function videoInfo(ids){const out=[];for(let i=0;i<ids.length;i+=50){const d=await ytApi('videos',{part:'snippet,contentDetails,liveStreamingDetails',id:ids.slice(i,i+50).join(',')});out.push(...(d.items||[]))}return out}
+async function loadTeamEvents(team,season){
+  const list=await getJSON(`${FS}/teams/${team}/events/${season}`);
+  const evs=await Promise.all(list.map(e=>getJSON(`${FS}/events/${season}/${e.eventCode}`).catch(()=>({code:e.eventCode,name:e.eventCode,start:''}))));
+  return evs.sort((a,b)=>String(b.start).localeCompare(String(a.start)))}
+async function findTeamMatches(team,season,code,extra,wide,stat){
+  team=+team;stat('Loading the event and match list from FTCScout…');
+  const [ev,all]=await Promise.all([getJSON(`${FS}/events/${season}/${code}`),getJSON(`${FS}/events/${season}/${code}/matches`)]);
+  const mine=all.filter(m=>m.teams?.some(t=>t.teamNumber===team)).sort((a,b)=>Date.parse(a.actualStartTime||a.scheduledStartTime||0)-Date.parse(b.actualStartTime||b.scheduledStartTime||0)||a.id-b.id);
+  if(!mine.length)return{ev,rows:[],note:`Team ${team} has no matches listed at ${ev.name} yet.`};
+  const from=Date.parse(ev.start+'T00:00:00Z')-36e5*30,to=Date.parse((ev.end||ev.start)+'T00:00:00Z')+864e5*21;
+  /* collect YouTube sources: links FTCScout has for the event, plus the optional extra link */
+  const refs=[];const seen=new Set();
+  for(const u of[...(JSON.stringify([ev.liveStreamURL,ev.webcasts,ev.livestreamsByDay]).match(/https?:\/\/[^"\s\\]+/g)||[]),extra]){const r=ytRef(u);if(r&&!seen.has(JSON.stringify(r))){seen.add(JSON.stringify(r));refs.push(r)}}
+  const ids=new Set(),official=new Set();let chans=[];
+  for(const r of refs){try{
+    if(r.video){ids.add(r.video);official.add(r.video)}
+    else if(r.playlist){(await playlistIds(r.playlist,0,Infinity,stat)).forEach(i=>{ids.add(i);official.add(i)})}
+    else{const u=await uploadsOf(r);if(u){chans.push(u.name);(await playlistIds(u.pl,from,to,stat)).forEach(i=>{ids.add(i);official.add(i)})}}
+  }catch(e){stat(e.message)}}
+  let vids=ids.size?await videoInfo([...ids]):[];
+  const evN=norm(ev.name),evWords=evN.split(' ').filter(w=>w.length>3&&!STOP.has(w));
+  const about=v=>{const t=norm(v.snippet.title+' '+v.snippet.description.slice(0,400));return t.includes(evN)?2:evWords.length&&evWords.every(w=>t.includes(w))?2:evWords.some(w=>t.includes(w))?1:0};
+  const anyHit=()=>vids.some(v=>titleKey(v.snippet.title)&&about(v));
+  if(wide||!refs.length||!anyHit()){stat('Searching YouTube for "'+ev.name+'"…');
+    try{const d=await ytApi('search',{part:'id',type:'video',q:`"${ev.name}" FTC`,publishedAfter:new Date(from).toISOString(),maxResults:50});
+      const more=(d.items||[]).map(i=>i.id.videoId).filter(i=>!ids.has(i));more.forEach(i=>ids.add(i));if(more.length)vids=vids.concat(await videoInfo(more))}catch(e){stat(e.message)}}
+  stat('Matching videos to matches…');
+  const info=vids.map(v=>{const dur=isoDur(v.contentDetails.duration),ls=v.liveStreamingDetails||{};const s=Date.parse(ls.actualStartTime||0)||0;
+    const ab=about(v);return{v,id:v.id,title:v.snippet.title,dur,key:titleKey(v.snippet.title),ab,rel:ab+(official.has(v.id)?1:0),
+      teams:new Set((v.snippet.title+' '+v.snippet.description).match(/\b\d{3,5}\b/g)||[]),
+      stream:s&&dur>=1200?{s,e:Date.parse(ls.actualEndTime||0)||s+dur*1000}:null,chap:chapters(v.snippet.description)}});
+  const rows=mine.map(m=>{const k=fsKey(m),tn=m.teams.map(t=>String(t.teamNumber));let best=null;
+    for(const x of info){if(x.key!==k||x.dur>900||x.dur<20)continue;const ov=tn.filter(t=>x.teams.has(t)).length;
+      if(!(x.ab>=1||ov>=2))continue;const sc=x.rel*3+ov;if(!best||sc>best.sc)best={sc,kind:'video',id:x.id,title:x.title,t:null}}
+    if(!best)for(const x of info){if(x.chap[k]!=null&&x.rel>=1){best={kind:'chapter',id:x.id,title:x.title,t:x.chap[k]};break}}
+    const at=Date.parse(m.actualStartTime||0);
+    if(!best&&at)for(const x of info){if(x.stream&&x.rel>=1&&at>=x.stream.s&&at<=x.stream.e){best={kind:'stream',id:x.id,title:x.title,t:(at-x.stream.s)/1000};break}}
+    const st=s=>m.teams.find(t=>t.alliance===s[0]&&t.station===s[1])?.teamNumber;
+    const teams={r1:st(['Red','One']),r2:st(['Red','Two']),b1:st(['Blue','One']),b2:st(['Blue','Two'])};
+    const side=m.teams.find(t=>t.teamNumber===team)?.alliance;
+    return{m,k,teams,side,played:m.hasBeenPlayed,at:at||Date.parse(m.scheduledStartTime||0),best}});
+  return{ev,rows,chans}}
+window.scoutFinder={findTeamMatches,loadTeamEvents,titleKey,chapters,ytRef};
+
+let fRes=null;
+const fStat=t=>{$('#fStat').textContent=t};
+async function fLoadEvents(){const t=$('#fTeam').value.trim(),s=$('#fSeason').value,sel=$('#fEvent');
+  if(!/^\d{1,6}$/.test(t)){sel.innerHTML='<option value="">Enter a team number</option>';return}
+  sel.innerHTML='<option value="">Loading events…</option>';
+  try{const evs=await loadTeamEvents(t,s);
+    sel.innerHTML=evs.length?evs.map(e=>`<option value="${esc(e.code)}">${esc(e.name)}${e.start?' · '+esc(e.start):''}</option>`).join(''):`<option value="">No ${esc(s)} events for team ${esc(t)} on FTCScout</option>`}
+  catch(e){sel.innerHTML='<option value="">Could not load events</option>';fStat(e.message)}}
+let fT;$('#fTeam').addEventListener('input',()=>{clearTimeout(fT);fT=setTimeout(fLoadEvents,450)});
+$('#fSeason').addEventListener('change',fLoadEvents);
+$('#findBtn').onclick=()=>{if(!me)return;$('#fTeam').value=$('#fTeam').value||LS.get('scout-find-team')||'';$('#findDlg').showModal();if($('#fTeam').value&&$('#fEvent').options.length<2)fLoadEvents()};
+$('#fClose').onclick=()=>$('#findDlg').close();
+const tz=(ms,ev)=>ms?new Date(ms).toLocaleString('en-US',{timeZone:ev.timezone||undefined,weekday:'short',hour:'numeric',minute:'2-digit'}):'';
+function existing(ev,r){return matches.find(x=>x.src&&x.src.event===ev.code&&x.src.season===ev.season&&x.src.match===r.m.id)}
+function renderFind(){const{ev,rows,team}=fRes;const L=$('#fList');
+  L.innerHTML=rows.map((r,i)=>{const b=r.best,have=existing(ev,r);
+    const opp=Object.entries(r.teams).filter(([s])=>s[0]!==(r.side==='Red'?'r':'b')).map(([,v])=>v).join(' & ');
+    const part=Object.entries(r.teams).filter(([s,v])=>s[0]===(r.side==='Red'?'r':'b')&&v!==team).map(([,v])=>v).join('');
+    const badge=have?'<span class="badge have">Already in queue</span>':!b?'<span class="badge none">No video found</span>':b.kind==='video'?'<span class="badge vid">Match video</span>':b.kind==='chapter'?'<span class="badge chap">Chapter '+hms(b.t)+'</span>':'<span class="badge stream">Stream ≈'+hms(b.t)+'</span>';
+    const link=b?`<a href="https://www.youtube.com/watch?v=${esc(b.id)}${b.t!=null?'&t='+Math.floor(b.t):''}" target="_blank" rel="noopener">${esc(b.title)}</a>`:r.played?'Paste a link later with Edit':'Not played yet';
+    return`<li><input type="checkbox" data-i="${i}" ${b&&!have?'checked':''} ${have?'disabled':''} aria-label="Import ${esc(r.k)}"><span class="fl">${esc(r.k)}</span><span class="fm">${esc(r.side||'')} with ${esc(part||'—')} vs ${esc(opp)}<small>${esc(tz(r.at,ev))}</small><span class="fv">${link}</span></span>${badge}</li>`}).join('');
+  const n=L.querySelectorAll('input:checked').length;$('#fImport').disabled=!n;$('#fImport').textContent=n?`Import ${n} match${n>1?'es':''}`:'Import selected'}
+$('#fList').addEventListener('change',()=>{const n=$('#fList').querySelectorAll('input:checked').length;$('#fImport').disabled=!n;$('#fImport').textContent=n?`Import ${n} match${n>1?'es':''}`:'Import selected'});
+$('#fGo').onclick=async()=>{const team=$('#fTeam').value.trim(),season=+$('#fSeason').value,code=$('#fEvent').value;
+  if(!/^\d{1,6}$/.test(team)){fStat('Enter a team number.');return}if(!code){fStat('Pick an event.');return}
+  LS.set('scout-find-team',team);$('#fGo').disabled=true;$('#fList').innerHTML='';$('#fImport').disabled=true;
+  try{const res=await findTeamMatches(team,season,code,$('#fSrc').value,$('#fWide').checked,fStat);fRes={...res,team:+team};
+    if(!res.rows.length){fStat(res.note||'No matches found.')}
+    else{const c=k=>res.rows.filter(r=>r.best?.kind===k).length,none=res.rows.filter(r=>!r.best).length;
+      const pl=(n,w)=>n+' '+w+(n===1?'':'s');fStat(`${pl(res.rows.length,'match')} for ${team} at ${res.ev.name}: ${pl(c('video'),'match video')}, ${c('chapter')+c('stream')} found in a livestream, ${none} without video.`+(res.chans?.length?' Searched: '+res.chans.join(', ')+'.':''));renderFind()}}
+  catch(e){fStat('Search failed: '+e.message)}
+  $('#fGo').disabled=false};
+$('#fImport').onclick=()=>{if(!fRes)return;const{ev,rows,team}=fRes;const b=writeBatch(db);let n=0,first=null,base=Date.now();
+  $('#fList').querySelectorAll('input:checked').forEach(cb=>{const r=rows[+cb.dataset.i];if(!r||existing(ev,r))return;const v=r.best;
+    const url=v?`https://www.youtube.com/watch?v=${v.id}`+(v.t!=null?'&t='+Math.max(0,Math.floor(v.t-5)):''):'';
+    const ref=doc(tcol('matches'));first??=ref.id;
+    const data={event:ev.name,label:r.k,url,teams:Object.fromEntries(SLOTS.map(s=>[s,r.teams[s]?String(r.teams[s]):''])),
+      start:v&&v.t!=null?+v.t.toFixed(2):null,startAuto:!!(v&&v.kind==='stream'),created:base+n,createdBy:me.uid,scouted:{},focus:String(team),
+      src:{season:ev.season,event:ev.code,match:r.m.id,kind:v?.kind||'none'}};
+    b.set(ref,data);matches.push({id:ref.id,...data});n++});
+  if(!n){toast('Nothing new to import');return}
+  b.commit().catch(e=>toast('Import failed: '+e.code));LS.set('scout-event',ev.name);$('#findDlg').close();
+  toast(`Imported ${n} match${n>1?'es':''} for team ${team}`);renderQueue();if(first)loadMatch(first)};
 
 /* ---------- wiring ---------- */
 $('#newBtn').onclick=()=>openDlg(null);$('#emptyNew').onclick=()=>openDlg(null);
