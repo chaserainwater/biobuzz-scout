@@ -396,7 +396,7 @@ dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-ser
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,serverTimestamp,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,serverTimestamp,waitForPendingWrites,deleteField} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -482,9 +482,17 @@ function setSync(){const el=$('#sync');let t,c;
 addEventListener('online',setSync);addEventListener('offline',setSync);
 function markDirty(k){dirty.add(k);if(!firstDirty)firstDirty=Date.now();clearTimeout(flushT);
   flushT=setTimeout(flush,Math.max(0,Math.min(2500,6000-(Date.now()-firstDirty))));setSync()}
+/* Entries are stored as a map keyed by entry id, and only the changes are sent with a merge.
+   Two devices (or one that was offline) therefore merge their entries instead of overwriting each other. */
+const pend=new Map();
+const pd=k=>pend.get(k)||pend.set(k,{adds:new Map(),dels:new Set(),notes:false,full:false}).get(k);
+const evArr=ev=>Array.isArray(ev)?ev:Object.values(ev||{});
 function flush(){clearTimeout(flushT);firstDirty=0;if(!dirty.size||!db||!teamId)return;
-  for(const k of dirty){const s=mine.get(k);if(!s)continue;
-    setDoc(sref(k),{...s,updatedAt:serverTimestamp()}).catch(e=>toast('Save failed: '+e.code));
+  for(const k of dirty){const s=mine.get(k);if(!s)continue;const q=pd(k);
+    const evs={};if(q.full)for(const e of s.events)evs[e.id]=e;else{for(const[id,e]of q.adds)evs[id]=e;for(const id of q.dels)evs[id]=deleteField()}
+    const body={matchId:s.matchId,slot:s.slot,scout:s.scout,scoutName:s.scoutName,team:s.team||'',events:evs,updatedAt:serverTimestamp()};
+    if(q.notes||q.full)body.notes=s.notes||'';pend.delete(k);
+    setDoc(sref(k),body,{merge:true}).catch(e=>toast('Save failed: '+e.code));
     const m=matches.find(x=>x.id===s.matchId);
     if(m&&!m.scouted?.[s.slot]?.[me.uid])updateDoc(mref(s.matchId),{[`scouted.${s.slot}.${me.uid}`]:me.name}).catch(()=>{})}
   dirty.clear();pending=true;setSync();
@@ -533,7 +541,10 @@ function loadMatch(id){flush();curId=id;LS.set('scout-cur-'+teamId,id);mine.clea
   unsubS?.();unsubS=onSnapshot(query(tcol('sheets'),where('matchId','==',id)),snap=>{
     if(curId!==id)return;others.clear();
     for(const d of snap.docs){const s=d.data();
-      if(s.scout===me.uid){if(!mine.has(d.id)||(!dirty.has(d.id)&&!d.metadata.hasPendingWrites))mine.set(d.id,s)}
+      const legacy=Array.isArray(s.events);s.events=evArr(s.events);
+      if(s.scout===me.uid){const q=pend.get(d.id),local=mine.get(d.id);if(legacy&&s.events.length)pd(d.id).full=true;
+        if(q){s.events=s.events.filter(e=>!q.dels.has(e.id)&&!q.adds.has(e.id)).concat([...q.adds.values()]);if(q.notes&&local)s.notes=local.notes}
+        mine.set(d.id,s)}
       else others.set(d.id,s)}
     renderSlots();renderLog();tick()},err=>toast('Sync error: '+err.code));
   const m=cur();if(m?.focus){const fs=SLOTS.find(s=>String(m.teams?.[s])===String(m.focus));if(fs)slot=fs}
@@ -547,7 +558,8 @@ function phaseOf(m,t){if(m.start==null)return'';const r=t-m.start;return r<0?'pr
 function stats(m,evIn,now){
   const ev=[...evIn].sort((a,b)=>a.t-b.t);
   const o={shot:0,made:0,tips:0,autoShot:0,autoMade:0,collect:0,launch:0,idle:0,disc:0,n:ev.length};
-  for(const e of ev){if(e.type==='make'||e.type==='miss'){o.shot++;const a=phaseOf(m,e.t)==='auto';if(a)o.autoShot++;if(e.type==='make'){o.made++;if(a)o.autoMade++}}if(e.type==='tip')o.tips++}
+  const inMatch=e=>m.start==null||(e.t>=m.start-0.5&&e.t<=m.start+MATCH+0.5);
+  for(const e of ev){if(!inMatch(e))continue;if(e.type==='make'||e.type==='miss'){o.shot++;const a=phaseOf(m,e.t)==='auto';if(a)o.autoShot++;if(e.type==='make'){o.made++;if(a)o.autoMade++}}if(e.type==='tip')o.tips++}
   const st=ev.filter(e=>e.type.startsWith('st:'));if(!st.length)return o;
   const last=ev[ev.length-1].t;
   let end=m.start!=null?m.start+MATCH:Math.max(last,now??0);
@@ -562,16 +574,18 @@ function myRobotSheet(){const m=cur(),k=key(slot,me.uid);let s=mine.get(k);
   if(!s){s={matchId:m.id,slot,scout:me.uid,scoutName:me.name,team:m.teams?.[slot]||'',events:[],notes:''};mine.set(k,s)}return s}
 function add(type){const m=cur();if(!m){toast('Pick or add a match first');return}if(!mode){toast('Load a video first');return}
   if(view&&view!==me.uid){view=null;renderSlots()}
-  const s=myRobotSheet();s.events.push({id:uid(),t:+P.t().toFixed(2),type,at:Date.now()});markDirty(key(slot,me.uid));
+  const s=myRobotSheet(),e={id:uid(),t:+P.t().toFixed(2),type,at:Date.now()};s.events.push(e);pd(key(slot,me.uid)).adds.set(e.id,e);markDirty(key(slot,me.uid));
   renderLog();renderViewSel();tick();
   const b=document.querySelector(`[data-a="${type}"]`);if(b){b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),150)}}
 function undo(){let best=null,bk=null;
   for(const[k,s]of mine)for(const e of s.events)if(!best||e.at>best.at){best=e;bk=k}
   if(!best){toast('Nothing of yours to undo in this match');return}
-  const s=mine.get(bk);s.events=s.events.filter(e=>e!==best);markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
+  const s=mine.get(bk);s.events=s.events.filter(e=>e!==best);pd(bk).adds.delete(best.id);pd(bk).dels.add(best.id);markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
 function markStart(){const m=cur();if(!m||!mode){toast('Load a match first');return}
-  const t=+P.t().toFixed(2),old=m.start,wasAuto=!!m.startAuto;m.start=t;m.startAuto=false;
-  updateDoc(mref(m.id),{start:t,startAuto:false}).catch(e=>toast('Could not save start: '+e.code));
+  const t=+P.t().toFixed(2),old=m.start,wasAuto=!!m.startAuto;
+  if(old!=null&&!wasAuto&&m.startBy&&m.startBy!==me.uid&&Math.abs(t-old)>1&&!confirm(`${m.startByName||'A teammate'} marked this match's start at ${fmt(old)}. Replace it with ${fmt(t)} for everyone?`))return;
+  m.start=t;m.startAuto=false;m.startBy=me.uid;m.startByName=me.name;
+  updateDoc(mref(m.id),{start:t,startAuto:false,startBy:me.uid,startByName:me.name}).catch(e=>toast('Could not save start: '+e.code));
   videoFor=m.id+'|'+m.url;tick();
   /* Calibrate: other auto-timed matches from the same stream shift by the same amount */
   const vidId=parseYT(m.url)?.id,d=t-(old??t);
@@ -600,7 +614,7 @@ function renderSlots(){const m=cur();
 $('#states').innerHTML=Object.entries(ST).map(([k,v])=>`<button class="st" data-a="st:${k}" style="--c:${v.c}"><kbd>${v.k}</kbd><span class="sn">${v.n}</span><span class="ss" id="ss-${k}">0s</span></button>`).join('');
 function renderQueue(){const f=$('#qFilter').value.trim().toLowerCase();
   const list=matches.filter(m=>!f||[m.event,m.label,...SLOTS.map(s=>m.teams?.[s])].join(' ').toLowerCase().includes(f));
-  $('#qCount').textContent=matches.length?matches.length+' matches':'';
+  $('#qCount').textContent=matches.length?matches.length+(matches.length===1?' match':' matches'):'';
   if(!list.length){$('#qList').innerHTML=`<li class="qempty">${matches.length?'No matches match that filter.':'No matches yet. Add one, or bulk-paste a list of timestamped links. Everyone on the team sees this queue.'}</li>`;return}
   $('#qList').innerHTML=list.slice().reverse().map(m=>{
     const tms=SLOTS.map(s=>{const sc=Object.values(m.scouted?.[s]||{});return`<span class="tm ${s[0]} ${sc.length?'':'dim'}" title="${esc(sc.length?'Scouted by '+sc.join(', '):'Not scouted yet')}">${esc(m.teams?.[s]||SN[s])}</span>`}).join('');
@@ -609,7 +623,7 @@ function renderQueue(){const f=$('#qFilter').value.trim().toLowerCase();
 function renderLog(){const m=cur();if(!m||!me){$('#log').innerHTML='<li class="muted">—</li>';return}
   const own=vu()===me.uid,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t).slice(0,80);
   $('#log').innerHTML=ev.length?ev.map(e=>{const ph=phaseOf(m,e.t);const c=m.start!=null?(e.t<m.start?'−':'')+fmt(Math.abs(e.t-m.start)):fmt(e.t);
-    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}<span class="ph">${ph==='trans'?'transition':ph}</span></span>${own?`<button data-del="${esc(e.id)}">Delete</button>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
+    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}<span class="ph">${ph==='trans'?'transition':(ph==='pre'||ph==='post')&&!e.type.startsWith('st:')?ph+' · not counted':ph}</span></span>${own?`<button data-del="${esc(e.id)}">Delete</button>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
 function renderStrip(m,ev,now){const el=$('#strip');
   if(!m||m.start==null){el.innerHTML='<div class="strip-empty">Press <kbd>T</kbd>&nbsp;at the start buzzer to anchor the match clock</div>';return}
   const S=m.start,E=S+MATCH,pc=t=>((Math.min(Math.max(t,S),E)-S)/MATCH*100).toFixed(2)+'%';
@@ -649,12 +663,12 @@ setInterval(tick,200);
 /* ---------- export / import ---------- */
 const cell=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
 const csv=rows=>rows.map(r=>r.map(cell).join(',')).join('\n');
-function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();toast('Downloaded '+name);setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
 const stamp=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 async function allData(){flush();toast('Gathering team data…');
   const [ms,ss]=await Promise.all([getDocs(tcol('matches')),getDocs(tcol('sheets'))]);
   const mm=new Map(ms.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
-  return{mm,sheets:ss.docs.map(d=>d.data()).filter(s=>mm.has(s.matchId))}}
+  return{mm,sheets:ss.docs.map(d=>{const x=d.data();x.events=evArr(x.events);return x}).filter(s=>mm.has(s.matchId))}}
 const r1=v=>Math.round(v*10)/10;
 document.querySelector('details.menu').addEventListener('click',e=>{if(e.target.closest('button'))e.currentTarget.open=false});
 $('#expSum').onclick=async()=>{try{const{mm,sheets}=await allData();
@@ -684,7 +698,7 @@ $('#impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(
   d.matches.forEach((m,i)=>{if(!m||!Array.isArray(m.events))return;const r=doc(tcol('matches'));const scouted={};
     for(const s of SLOTS){const ev=m.events.filter(x=>x.slot===s).map(({id,t,type,at})=>({id:String(id),t:+t,type:String(type),at:+at||base}));const notes=m.notes?.[s]||'';
       if(!ev.length&&!notes)continue;scouted[s]={[me.uid]:me.name};
-      push(sref(`${r.id}_${s}_${me.uid}`),{matchId:r.id,slot:s,scout:me.uid,scoutName:me.name,team:m.teams?.[s]||'',events:ev,notes,updatedAt:serverTimestamp()})}
+      push(sref(`${r.id}_${s}_${me.uid}`),{matchId:r.id,slot:s,scout:me.uid,scoutName:me.name,team:m.teams?.[s]||'',events:Object.fromEntries(ev.map(e=>[e.id.replace(/[^\w-]/g,'_'),{...e,id:e.id.replace(/[^\w-]/g,'_')}])),notes,updatedAt:serverTimestamp()})}
     push(r,{event:String(m.event||''),label:String(m.label||'Match'),url:String(m.url||''),teams:Object.fromEntries(SLOTS.map(s=>[s,String(m.teams?.[s]||'')])),start:m.start??null,created:base+i,createdBy:me.uid,scouted});nm++});
   if(ops)commits.push(b.commit());pending=true;setSync();toast(`Importing ${nm} matches…`);
   try{await Promise.all(commits);toast(`Imported ${nm} matches into the team queue`)}catch(err){toast('Import failed: '+err.code)}pending=false;setSync()};
@@ -697,7 +711,9 @@ $('#mform').addEventListener('submit',e=>{e.preventDefault();const url=F.url.val
   if(url&&!parseYT(url)){$('#urlErr').textContent="That doesn't look like a YouTube link.";return}
   const data={event:F.event.value.trim(),label:F.label.value.trim()||('Match '+(matches.length+1)),url,teams:Object.fromEntries(SLOTS.map(s=>[s,F[s].value.trim()]))};
   LS.set('scout-event',data.event);$('#dlg').close();
-  if(editing){const m=matches.find(x=>x.id===editing);Object.assign(m,data);updateDoc(mref(editing),data).catch(err=>toast('Save failed: '+err.code));
+  if(editing){const m=matches.find(x=>x.id===editing);
+    if(m.start!=null&&parseYT(m.url)?.id!==parseYT(url)?.id){data.start=null;data.startAuto=false;setTimeout(()=>toast('Video changed, so the start mark was cleared. Press T at the buzzer.'),300)}
+    Object.assign(m,data);updateDoc(mref(editing),data).catch(err=>toast('Save failed: '+err.code));
     if(editing===curId){renderAll();if(videoFor!==m.id+'|'+m.url)loadVideo(m)}else renderQueue()}
   else{const r=doc(tcol('matches'));const m={...data,start:null,created:Date.now(),createdBy:me.uid,scouted:{}};
     setDoc(r,m).catch(err=>toast('Save failed: '+err.code));matches.push({id:r.id,...m});loadMatch(r.id)}});
@@ -836,7 +852,7 @@ $('#fGo').onclick=async()=>{const team=$('#fTeam').value.trim(),season=+$('#fSea
   try{const res=await findTeamMatches(team,season,code,$('#fSrc').value,$('#fWide').checked,fStat);fRes={...res,team:+team};
     if(!res.rows.length){fStat(res.note||'No matches found.')}
     else{const c=k=>res.rows.filter(r=>r.best?.kind===k).length,none=res.rows.filter(r=>!r.best).length;
-      const pl=(n,w)=>n+' '+w+(n===1?'':'s');fStat(`${pl(res.rows.length,'match')} for ${team} at ${res.ev.name}: ${pl(c('video'),'match video')}, ${c('chapter')+c('stream')} found in a livestream, ${none} without video.`+(res.chans?.length?' Searched: '+res.chans.join(', ')+'.':''));renderFind()}}
+      const pl=(n,w)=>n+' '+w+(n===1?'':/(ch|sh|s|x)$/.test(w)?'es':'s');fStat(`${pl(res.rows.length,'match')} for ${team} at ${res.ev.name}: ${pl(c('video'),'match video')}, ${c('chapter')+c('stream')} found in a livestream, ${none} without video.`+(res.chans?.length?' Searched: '+res.chans.join(', ')+'.':''));renderFind()}}
   catch(e){fStat('Search failed: '+e.message)}
   $('#fGo').disabled=false};
 $('#fImport').onclick=()=>{if(!fRes)return;const{ev,rows,team}=fRes;const b=writeBatch(db);let n=0,first=null,base=Date.now();
@@ -876,7 +892,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!
   const a=e.target.closest('[data-a]');if(a)add(a.dataset.a);
   const s=e.target.closest('[data-s]');if(s)setSlot(s.dataset.s);
   const lt=e.target.closest('.lt');if(lt){P.seek(+lt.dataset.t-2);P.play()}
-  const del=e.target.closest('[data-del]');if(del){const k=key(slot,me.uid),sh=mine.get(k);if(sh){sh.events=sh.events.filter(x=>x.id!==del.dataset.del);markDirty(k);renderLog();renderViewSel();tick()}}
+  const del=e.target.closest('[data-del]');if(del){const k=key(slot,me.uid),sh=mine.get(k);if(sh){const id=del.dataset.del;sh.events=sh.events.filter(x=>x.id!==id);pd(k).adds.delete(id);pd(k).dels.add(id);markDirty(k);renderLog();renderViewSel();tick()}}
   const q=e.target.closest('.q');if(q){const m=matches.find(x=>x.id===q.dataset.id);if(!m)return;
     if(e.target.closest('.qedit'))openDlg(m);
     else if(e.target.closest('.qdel')){if(confirm(`Delete ${m.label} and everyone's entries for it? This can't be undone.`))delMatch(m)}
@@ -885,7 +901,7 @@ async function delMatch(m){try{const ss=await getDocs(query(tcol('sheets'),where
   ss.docs.forEach(d=>b.delete(d.ref));b.delete(mref(m.id));await b.commit();if(curId===m.id){curId=null;videoFor=null;unsubS?.();mine.clear();others.clear();P.pause();showEmpty(true)}toast('Deleted '+m.label)}
   catch(e){toast('Delete failed: '+(e.code||e.message))}}
 $('#strip').addEventListener('click',e=>{const m=cur();if(!m||m.start==null)return;const r=e.currentTarget.getBoundingClientRect();P.seek(m.start+(e.clientX-r.left)/r.width*MATCH)});
-$('#notes').addEventListener('input',e=>{if(!cur()||!me)return;const s=myRobotSheet();s.notes=e.target.value;markDirty(key(slot,me.uid))});
+$('#notes').addEventListener('input',e=>{if(!cur()||!me)return;const s=myRobotSheet();s.notes=e.target.value;pd(key(slot,me.uid)).notes=true;markDirty(key(slot,me.uid))});
 $('#notes').addEventListener('keydown',e=>{if(e.key==='Escape')e.target.blur()});
 document.addEventListener('keydown',e=>{
   if(!$('#gate').hidden||!me)return;
