@@ -795,15 +795,47 @@ $('#impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(
 const F=$('#mform').elements;
 function openDlg(m){if(!me)return;editing=m?.id||null;F.event.value=m?m.event:(LS.get('scout-event')||'');F.label.value=m?.label||'';F.url.value=m?.url||'';
   SLOTS.forEach(s=>F[s].value=m?.teams?.[s]||'');$('#urlErr').textContent='';$('#dlgTitle').textContent=m?'Edit match':'New match';$('#dlg').showModal();F.label.focus()}
-$('#mform').addEventListener('submit',e=>{e.preventDefault();const url=F.url.value.trim();
+/* When team numbers move between robot positions in Edit, scouted entries follow the team.
+   A number that no longer appears anywhere (a typo fix) leaves its entries where they are. */
+const evMap=ev=>Array.isArray(ev)?Object.fromEntries(ev.map(e=>[e.id,e])):{...(ev||{})};
+async function planTeamMoves(m,newTeams){
+  const moves={};for(const s of SLOTS){const t=String(m.teams?.[s]||'').trim();if(!t)continue;
+    const ns=SLOTS.find(x=>String(newTeams[x]||'').trim()===t);if(ns&&ns!==s)moves[s]=ns}
+  if(!Object.keys(moves).length)return{moves};
+  flush();const snap=await getDocs(query(tcol('sheets'),where('matchId','==',m.id)));
+  const docs=snap.docs.map(d=>({id:d.id,...d.data()})),affected=docs.filter(d=>moves[d.slot]&&evMap(d.events)&&(Object.keys(evMap(d.events)).length||d.notes));
+  return{moves,docs,affected}}
+function applyTeamMoves(b,m,plan,newTeams){const{moves,docs,affected}=plan;
+  const nid=d=>`${m.id}_${moves[d.slot]}_${d.scout}`,final=new Map();
+  for(const d of docs)if(!moves[d.slot])final.set(d.id,d);
+  for(const d of affected){const id=nid(d),ex=final.get(id);
+    final.set(id,{...(ex||{}),...d,slot:moves[d.slot],team:newTeams[moves[d.slot]]||'',events:{...evMap(ex?.events),...evMap(d.events)},notes:[ex?.notes,d.notes].filter(Boolean).join('\n')})}
+  const targets=new Set(affected.map(nid));
+  for(const d of affected)if(!targets.has(d.id))b.delete(sref(d.id));
+  for(const id of targets){const{id:_,...x}=final.get(id);x.events=evMap(x.events);b.set(sref(id),{...x,updatedAt:serverTimestamp()})}
+  const remap=o=>{const r={};for(const s of SLOTS){const from=SLOTS.find(k=>moves[k]===s);
+    r[s]={...(moves[s]?{}:(o?.[s]||{})),...(from?(o?.[from]||{}):{})}}return r};
+  return{scouted:remap(m.scouted),done:remap(m.done)}}
+$('#mform').addEventListener('submit',async e=>{e.preventDefault();const url=F.url.value.trim();$('#urlErr').textContent='';
   if(url&&!parseYT(url)){$('#urlErr').textContent="That doesn't look like a YouTube link.";return}
   const data={event:F.event.value.trim(),label:F.label.value.trim()||('Match '+(matches.length+1)),url,teams:Object.fromEntries(SLOTS.map(s=>[s,F[s].value.trim()]))};
-  LS.set('scout-event',data.event);$('#dlg').close();
   if(editing){const m=matches.find(x=>x.id===editing);
+    let plan={moves:{}};try{plan=await planTeamMoves(m,data.teams)}catch(err){$('#urlErr').textContent='Could not check scouted entries: '+(err.code||err.message);return}
+    const aff=plan.affected||[];let follow=aff.length>0;
+    if(follow){const blocked=!isAdmin&&aff.some(d=>d.scout!==me.uid);
+      if(blocked){const who=[...new Set(aff.filter(d=>d.scout!==me.uid).map(d=>d.scoutName||'a teammate'))].join(', ');
+        $('#urlErr').textContent=`Moving these team numbers would move ${who}'s scouted entries too. Only a mentor can do that. Ask a mentor, or put the numbers back.`;return}
+      const lines=Object.entries(plan.moves).filter(([s])=>aff.some(d=>d.slot===s)).map(([s,ns])=>`• ${m.teams[s]}: ${SN[s]} → ${SN[ns]} (${aff.filter(d=>d.slot===s).map(d=>d.scoutName||'teammate').join(', ')})`).join('\n');
+      follow=confirm(`You moved teams that have already been scouted:\n${lines}\n\nOK: the scouted entries move with their teams (recommended).\nCancel: entries stay with the robot position.`)}
+    LS.set('scout-event',data.event);$('#dlg').close();
     if(m.start!=null&&parseYT(m.url)?.id!==parseYT(url)?.id){data.start=null;data.startAuto=false;setTimeout(()=>toast('Video changed, so the start mark was cleared. Press T at the buzzer.'),300)}
-    Object.assign(m,data);updateDoc(mref(editing),data).catch(err=>toast('Save failed: '+err.code));
+    const b=writeBatch(db);let moved=0;
+    if(follow){const maps=applyTeamMoves(b,m,plan,data.teams);data.scouted=maps.scouted;data.done=maps.done;moved=aff.length;
+      if(editing===curId){for(const k of[...pend.keys()])if(k.startsWith(m.id+'_'))pend.delete(k);mine.clear();others.clear();if(plan.moves[slot])slot=plan.moves[slot]}}
+    b.update(mref(editing),data);Object.assign(m,data);b.commit().catch(err=>toast('Save failed: '+err.code));
+    if(moved)setTimeout(()=>toast(`Saved. ${moved} scouted ${moved===1?'sheet':'sheets'} moved with ${moved===1?'its team':'their teams'}.`,4000),350);
     if(editing===curId){renderAll();if(videoFor!==m.id+'|'+m.url)loadVideo(m)}else renderQueue()}
-  else{const r=doc(tcol('matches'));const m={...data,start:null,created:Date.now(),createdBy:me.uid,scouted:{}};
+  else{LS.set('scout-event',data.event);$('#dlg').close();const r=doc(tcol('matches'));const m={...data,start:null,created:Date.now(),createdBy:me.uid,scouted:{}};
     setDoc(r,m).catch(err=>toast('Save failed: '+err.code));matches.push({id:r.id,...m});loadMatch(r.id)}});
 $('#dlgCancel').onclick=()=>$('#dlg').close();
 const B=$('#bform').elements;
