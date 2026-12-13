@@ -228,7 +228,7 @@ td small{color:var(--mute);font-weight:400;margin-left:4px}
     <div class="stat"><small>Pollen made / shot</small><span class="v" id="nMade">0</span><span class="s num" id="nShot"> / 0</span></div>
     <div class="stat"><small>Accuracy</small><span class="v" id="nPct">–</span><span class="s" id="nAuto"></span></div>
     <div class="stat"><small>Hive tips</small><span class="v" id="nTips">0</span></div>
-    <div class="cyc" id="cycLine" title="A cycle is a volley of shots: a new one starts after a gap of more than 4 s, or after 4 shots (the carry limit)."></div>
+    <div class="cyc" id="cycLine" title="A cycle is a volley of shots. A new one starts when Collecting is marked between shots, after a gap of more than 4 s, or after 4 shots (the carry limit)."></div>
   </div>
   <div class="p-shots">
     <h2>Shots <span class="muted hint">right hand</span></h2>
@@ -616,10 +616,12 @@ function stats(m,evIn,now){
     cycles:0,autoCycles:0,teleCycles:0,cycleTime:null,shotsPerCycle:null,madePerCycle:null,firstShot:null,collectStint:null,launchStint:null};
   const inMatch=e=>m.start==null||(e.t>=m.start-0.5&&e.t<=m.start+MATCH+0.5);
   for(const e of ev){if(!inMatch(e))continue;if(e.type==='make'||e.type==='miss'){o.shot++;const a=phaseOf(m,e.t)==='auto';if(a)o.autoShot++;if(e.type==='make'){o.made++;if(a)o.autoMade++}}if(e.type==='tip')o.tips++}
-  /* Cycles: a volley of shots. A new cycle starts after a gap of more than CYCLE_GAP s or once 4 shots
-     (the BIOBUZZ carry limit) have been launched. Uses only shots, so it works even if states weren't marked. */
-  const shots=ev.filter(e=>(e.type==='make'||e.type==='miss')&&inMatch(e));const vol=[];
-  for(const e of shots){const v=vol[vol.length-1];if(v&&e.t-v.last<=CYCLE_GAP&&v.n<4){v.n++;v.last=e.t;if(e.type==='make')v.made++}else vol.push({t:e.t,last:e.t,n:1,made:e.type==='make'?1:0})}
+  /* Cycles: a volley of shots. A new cycle starts when a Collecting mark comes between two shots, after a gap
+     of more than CYCLE_GAP s, or once 4 shots (the BIOBUZZ carry limit) have been launched. The gap and cap
+     still work when a scout didn't mark states. */
+  const shots=ev.filter(e=>(e.type==='make'||e.type==='miss')&&inMatch(e));const vol=[];let reload=false;
+  for(const e of ev){if(e.type==='st:collect'){reload=true;continue}if(!((e.type==='make'||e.type==='miss')&&inMatch(e)))continue;
+    const v=vol[vol.length-1];if(v&&!reload&&e.t-v.last<=CYCLE_GAP&&v.n<4){v.n++;v.last=e.t;if(e.type==='make')v.made++}else vol.push({t:e.t,last:e.t,n:1,made:e.type==='make'?1:0});reload=false}
   o.cycles=vol.length;if(vol.length){o.shotsPerCycle=o.shot/vol.length;o.madePerCycle=o.made/vol.length}
   if(m.start!=null){o.autoCycles=vol.filter(v=>v.t-m.start<AUTO).length;const tv=vol.filter(v=>v.t-m.start>=AUTO);o.teleCycles=tv.length;
     if(tv.length>=2)o.cycleTime=(tv[tv.length-1].t-tv[0].t)/(tv.length-1);if(shots.length)o.firstShot=Math.max(0,shots[0].t-m.start)}
