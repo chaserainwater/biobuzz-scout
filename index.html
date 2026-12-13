@@ -253,6 +253,7 @@ td small{color:var(--mute);font-weight:400;margin-left:4px}
   </div>
   <div class="p-log">
     <h2>Event log <span class="muted">tap a time to rewatch · Edit to fix</span></h2>
+    <div class="lclr"><button id="clrStates">Clear “Robot is…”</button><button id="clrShots">Clear shots</button></div>
     <ul class="log" id="log"></ul>
   </div>
 </aside>
@@ -313,6 +314,7 @@ dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-ser
 
 <style>
 .undo button{min-height:44px}
+.lclr{display:flex;gap:6px;margin-bottom:6px}.lclr button{flex:1;min-height:36px;font-size:14px;color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
 .cyc{grid-column:1/-1;font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 14px}.cyc b{color:var(--ink);font-family:"Barlow Condensed",sans-serif;font-size:17px}
 .ph-only{display:none}
 .viewrow.solo{display:none}
@@ -592,7 +594,7 @@ function ytErr(code,id){const link=`<a href="https://www.youtube.com/watch?v=${e
 function loadVideo(m){videoFor=m.id+'|'+m.url;const p=parseYT(m.url);
   if(p)loadYT(p.id,m.start!=null?Math.max(0,m.start-3):p.start);
   else if(mode!=='file')showEmpty(true,'This match has no YouTube link. Edit it, or use Local file….','No video for this match')}
-function loadMatch(id){flush();if(innerWidth<=1000)scrollTo({top:0,behavior:'smooth'});curId=id;LS.set('scout-cur-'+teamId,id);mine.clear();others.clear();view=null;
+function loadMatch(id){flush();lastClear=null;if(innerWidth<=1000)scrollTo({top:0,behavior:'smooth'});curId=id;LS.set('scout-cur-'+teamId,id);mine.clear();others.clear();view=null;
   unsubS?.();unsubS=onSnapshot(query(tcol('sheets'),where('matchId','==',id)),snap=>{
     if(curId!==id)return;others.clear();
     for(const d of snap.docs){const s=d.data();
@@ -651,6 +653,25 @@ function dropEntry(s,u,id){const k=key(s,u),sh=(u===me.uid?mine:others).get(k);i
   const ids=[id,...sh.events.filter(x=>x.pair===id&&x.auto).map(x=>x.id)];sh.events=sh.events.filter(x=>!ids.includes(x.id));
   if(u===me.uid){const q=pd(k);for(const i of ids){q.adds.delete(i);q.dels.add(i)}markDirty(k)}
   else setDoc(sref(k),{events:Object.fromEntries(ids.map(i=>[i,deleteField()])),updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code))}
+function dropMany(s,u,ids){const k=key(s,u),sh=(u===me.uid?mine:others).get(k);if(!sh||!ids.length)return;const set=new Set(ids);sh.events=sh.events.filter(x=>!set.has(x.id));
+  if(u===me.uid){const q=pd(k);for(const i of set){q.adds.delete(i);q.dels.add(i)}markDirty(k)}
+  else setDoc(sref(k),{events:Object.fromEntries([...set].map(i=>[i,deleteField()])),updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code))}
+let lastClear=null; /* {match,slot,uid,entries,at} so Undo can bring a clear back */
+function clearKind(kind){const m=cur();if(!m||!me){toast('Pick a match first');return}const u=vu();
+  if(u!==me.uid&&!isAdmin){toast("You can only clear your own entries");return}
+  const shot=e=>e.type==='make'||e.type==='miss',ev=evsOf(slot,u);
+  const sel=kind==='shots'?ev.filter(e=>shot(e)||(e.auto&&e.type==='st:launch')):ev.filter(e=>e.type.startsWith('st:'));
+  const what=kind==='shots'?'made/missed shots':'“Robot is…” entries';
+  if(!sel.length){toast(`No ${what} to clear for ${SN[slot]}`);return}
+  const n=kind==='shots'?sel.filter(shot).length:sel.length,who=u===me.uid?'your':`${sheetOf(slot,u)?.scoutName||'this scout'}'s`,tn=m.teams?.[slot];
+  if(!confirm(`Clear ${who} ${n} ${what} for ${SN[slot]}${tn?' ('+tn+')':''} in ${m.label}?${kind==='shots'&&sel.length>n?'\nTheir automatic Launching switches go too.':''}\nUndo (Z) brings them back.`))return;
+  dropMany(slot,u,sel.map(e=>e.id));lastClear={match:m.id,slot,uid:u,name:sheetOf(slot,u)?.scoutName,entries:sel,at:Date.now()};editing2=null;
+  renderLog();renderViewSel();tick();toast(`Cleared ${n} ${what}. Press Z (Undo) to bring them back.`,4000)}
+function restoreClear(){const c=lastClear;lastClear=null;if(!c||c.match!==curId)return false;
+  if(c.uid===me.uid){const k=key(c.slot,c.uid),sh=sheetFor(c.slot,c.uid),q=pd(k);for(const e of c.entries){sh.events=sh.events.filter(x=>x.id!==e.id).concat([e]);q.dels.delete(e.id);q.adds.set(e.id,e)}markDirty(k)}
+  else{const sh=sheetFor(c.slot,c.uid,c.name);for(const e of c.entries)sh.events=sh.events.filter(x=>x.id!==e.id).concat([e]);
+    setDoc(sref(key(c.slot,c.uid)),{events:Object.fromEntries(c.entries.map(e=>[e.id,e])),updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code))}
+  renderLog();renderViewSel();tick();toast(`Restored ${c.entries.length} cleared entries`);return true}
 function saveEdit(){const x=editing2;if(!x)return;const u=x.uid,old=evsOf(x.slot,u).find(e=>e.id===x.id);if(!old){editing2=null;renderLog();return}
   const name=sheetOf(x.slot,u)?.scoutName,ne={...old,type:x.type,t:+x.t.toFixed(2)};
   if(x.to!==x.slot){dropEntry(x.slot,u,x.id);putEntry(x.to,u,ne,name);toast(`Moved to ${SN[x.to]}`)}else{putEntry(x.slot,u,ne,name);toast('Entry updated')}
@@ -667,6 +688,7 @@ function add(type){const m=cur();if(!m){toast('Pick or add a match first');retur
   const b=document.querySelector(`[data-a="${type}"]`);if(b){b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),150)}}
 function undo(){let best=null,bk=null;
   for(const[k,s]of mine)for(const e of s.events)if(!best||e.at>best.at){best=e;bk=k}
+  if(lastClear&&lastClear.match===curId&&(!best||best.at<lastClear.at)&&restoreClear())return;
   if(!best){toast('Nothing of yours to undo in this match');return}
   const s=mine.get(bk),gone=s.events.filter(e=>e===best||e.pair===best.id);s.events=s.events.filter(e=>!gone.includes(e));
   for(const g of gone){pd(bk).adds.delete(g.id);pd(bk).dels.add(g.id)}markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
@@ -693,6 +715,7 @@ function renderViewSel(){const m=cur(),sel=$('#viewSel');if(!m||!me){sel.innerHT
   if(view&&!opts.some(o=>o.u===view))view=null;
   sel.disabled=opts.length<2;$('.viewrow').classList.toggle('solo',opts.length<2);sel.innerHTML=opts.map(o=>`<option value="${esc(o.u)}" ${o.u===vu()?'selected':''}>${esc(o.n)} (${o.c})</option>`).join('');
   const other=vu()!==me.uid,nm=[...others.values()].find(x=>x.scout===vu())?.scoutName||'a teammate';
+  $('#clrStates').disabled=$('#clrShots').disabled=other&&!isAdmin;
   $('#roNote').hidden=!other;$('#roNote').classList.toggle('admin',other&&isAdmin);
   $('#roNote').textContent=other?(isAdmin?`You're viewing ${nm}'s entries. As a mentor you can Edit or Delete them in the log. Pressing a scoring key switches back to yours.`:`You're viewing ${nm}'s entries (read-only). Pressing a scoring key switches back to yours.`):'';
   const dn=!!cur()?.done?.[slot]?.[me.uid];$('#doneBtn').classList.toggle('on',dn);$('#doneBtn').textContent=dn?SN[slot]+' done ✓':'Mark '+SN[slot]+' done';
@@ -1025,7 +1048,7 @@ function setRate(i){rateI=Math.max(0,Math.min(RATES.length-1,i));P.rate(RATES[ra
 $('#rateBtn').onclick=()=>setRate(rateI+1>=RATES.length?0:rateI+1);
 $('#startBtn').onclick=markStart;
 const goStart=()=>{const m=cur();if(m?.start!=null)P.seek(m.start-3);else toast('Mark the start first (T)')};$('#goStart').onclick=goStart;
-$('#undoBtn').onclick=undo;
+$('#undoBtn').onclick=undo;$('#clrStates').onclick=()=>clearKind('states');$('#clrShots').onclick=()=>clearKind('shots');
 $('#qFilter').addEventListener('input',renderQueue);$('#qNeed').addEventListener('change',e=>{e.target.blur();renderQueue()});
 $('#log').addEventListener('change',e=>{if(!editing2)return;if(e.target.id==='edType')editing2.type=e.target.value;if(e.target.id==='edRobot')editing2.to=e.target.value;e.target.blur()});
 $('#doneBtn').onclick=()=>{const m=cur();if(!m||!me){toast('Pick a match first');return}const on=!!m.done?.[slot]?.[me.uid];
