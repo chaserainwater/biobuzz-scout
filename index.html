@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BIOBUZZ Team Scout</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f2c200">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <script>
 /* ======== PASTE YOUR FIREBASE CONFIG HERE ========
    Firebase console → Project settings (gear) → General → Your apps → Web app → "SDK setup and configuration" → Config.
@@ -71,16 +75,18 @@ details.menu div button:hover{background:var(--soft)}
     <span id="sync" class="pill ok">All synced</span>
     <button id="newBtn">+ Match</button>
     <button id="findBtn" class="tbtn-accent">Find matches</button>
-    <button id="bulkBtn">Bulk add links</button>
-    <details class="menu"><summary>Export / import</summary><div>
-      <button id="expTeam">Team averages CSV</button>
-      <button id="expSum">Robot-match summary CSV</button>
-      <button id="expEv">All events CSV</button>
+    <details class="menu"><summary>Menu</summary><div>
+      <button id="newBtn2" class="ph-only">+ Add a match</button>
+      <button id="localBtn2" class="ph-only">Play a video file from this device</button>
+      <button id="teamBtn">Team &amp; robot assignments</button>
+      <button id="bulkBtn">Bulk add links</button>
+      <button id="expTeam">Export team averages (CSV)</button>
+      <button id="expSum">Export robot-match summary (CSV)</button>
+      <button id="expEv">Export all entries (CSV)</button>
       <button id="impBtn">Import a backup from the local version</button>
+      <button id="helpBtn">Keyboard keys</button>
     </div></details>
     <input type="file" id="impFile" accept=".json,application/json" hidden>
-    <button id="teamBtn">Team</button>
-    <button id="helpBtn">Keys</button>
   </div>
 </header>
 
@@ -138,7 +144,7 @@ label.chk{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:14
     <button id="startBtn" class="tbtn-accent" title="Mark the start buzzer (T) — shared with the team">Mark start <kbd>T</kbd></button>
     <button id="goStart" title="Jump to 3 s before start (G)">Go to start</button>
     <button id="localBtn">Local file…</button><input type="file" id="localFile" accept="video/*" hidden>
-    <label class="chk"><input type="checkbox" id="ytCtl"> YouTube controls</label>
+    <label class="chk" id="ytCtlLbl"><input type="checkbox" id="ytCtl"> YouTube controls</label>
   </div>
   <div class="stripwrap">
     <div class="striphead"><span id="stripTitle">Match timeline</span><span>click to seek</span></div>
@@ -162,7 +168,7 @@ label.chk{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:14
 #qFilter{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--card);font-size:15px;width:200px}
 </style>
   <div class="queue">
-    <h2><span>Team match queue <span class="num muted" id="qCount"></span></span><input id="qFilter" placeholder="Filter: event, match, team"></h2>
+    <h2><span>Team match queue <span class="num muted" id="qCount"></span></span><span class="qtools"><select id="qNeed" aria-label="Show"><option value="">All matches</option><option value="need">Needs my robot</option></select><input id="qFilter" placeholder="Filter: event, match, team"></span></h2>
     <ul id="qList"></ul>
   </div>
 </section>
@@ -212,40 +218,40 @@ td small{color:var(--mute);font-weight:400;margin-left:4px}
 @media(max-width:600px){.slots{grid-template-columns:repeat(2,minmax(0,1fr))}.states{grid-template-columns:minmax(0,1fr)}#qFilter{width:130px}}
 </style>
 <aside class="pad">
-  <div>
-    <h2>Robot <span class="muted">keys 1–4</span></h2>
+  <div class="p-robot">
+    <h2>Robot <span class="muted" id="seatNote">keys 1–4</span></h2>
     <div class="slots" id="slots"></div>
     <div class="viewrow"><span class="muted">Showing</span><select id="viewSel" aria-label="Whose entries to show"></select></div>
-    <div class="ro" id="roNote" hidden>You're viewing a teammate's entries (read-only). Pressing a scoring key switches back to yours.</div>
+    <div class="ro" id="roNote" hidden></div>
   </div>
-  <div class="big">
+  <div class="big p-big">
     <div class="stat"><small>Pollen made / shot</small><span class="v" id="nMade">0</span><span class="s num" id="nShot"> / 0</span></div>
     <div class="stat"><small>Accuracy</small><span class="v" id="nPct">–</span><span class="s" id="nAuto"></span></div>
     <div class="stat"><small>Hive tips</small><span class="v" id="nTips">0</span></div>
   </div>
-  <div>
-    <h2>Shots <span class="muted">right hand</span></h2>
+  <div class="p-shots">
+    <h2>Shots <span class="muted hint">right hand</span></h2>
     <div class="acts">
       <button class="act miss" data-a="miss"><span>Missed</span><kbd>J</kbd></button>
       <button class="act make" data-a="make"><span>Made</span><kbd>K</kbd></button>
       <button class="act tip" data-a="tip"><span>Hive tip</span><kbd>L</kbd></button>
     </div>
   </div>
-  <div>
-    <h2>Robot is… <span class="muted">left hand, stays on until changed</span></h2>
+  <div class="p-states">
+    <h2>Robot is… <span class="muted hint">left hand, stays on until changed</span></h2>
     <div class="states" id="states"></div>
   </div>
-  <div class="undo"><button id="undoBtn">Undo my last <kbd>Z</kbd></button></div>
-  <div>
+  <div class="undo p-undo"><button id="undoBtn">Undo my last <kbd>Z</kbd></button><button id="doneBtn">Mark done ✓</button><button id="nextBtn" title="Next match in the queue where this robot isn't done">Next ›</button></div>
+  <div class="p-sum">
     <h2>This match</h2>
     <table><thead><tr><th>Robot</th><th>Made/Shot</th><th>%</th><th>Tips</th><th>Coll.</th><th>Launch</th><th>Disc.</th></tr></thead><tbody id="sumBody"></tbody></table>
   </div>
-  <div>
+  <div class="p-notes">
     <h2>Notes <span class="muted" id="notesFor"></span></h2>
     <textarea id="notes" placeholder="Defense, penalties, tipped over, cycle style…"></textarea>
   </div>
-  <div>
-    <h2>Event log <span class="muted">click time to rewatch</span></h2>
+  <div class="p-log">
+    <h2>Event log <span class="muted">tap a time to rewatch · Edit to fix</span></h2>
     <ul class="log" id="log"></ul>
   </div>
 </aside>
@@ -304,6 +310,50 @@ dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-ser
   </div>
 </div>
 
+<style>
+.undo button{min-height:44px}
+.ph-only{display:none}
+.viewrow.solo{display:none}
+#doneBtn.on{background:var(--ok);border-color:var(--ok);color:#fff}
+.qtools{display:flex;gap:6px;align-items:center}
+#qNeed{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--card);font-size:15px}
+.tm.done{outline:2px solid var(--ok);outline-offset:1px}
+.tm.done::after{content:" ✓"}
+.ro{line-height:1.35}
+.ro.admin{background:color-mix(in srgb,var(--pollen) 22%,transparent)}
+.log li.editing{grid-template-columns:1fr;background:var(--soft);border-radius:8px;padding:8px}
+.ed{display:grid;gap:8px}
+.ed .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ed select{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--card);font-size:15px}
+.ed button{min-height:36px;padding:0 10px}
+.ed .tval{font:700 18px/1 "Barlow Condensed",sans-serif;min-width:56px;text-align:center}
+.log .lb{display:flex;gap:4px}
+.mlist select{border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--bg);font-size:14px;margin-left:8px}
+.mlist li{align-items:center;gap:8px}
+@media(hover:none){.act kbd,.st kbd,#startBtn kbd,#undoBtn kbd,.hint{display:none}.act{min-height:64px}}
+@media(max-width:1000px){
+  .grid{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-top:0}
+  .vbox{width:auto;min-height:180px}
+  .grid>section{display:contents}
+  .vbox{order:1;position:sticky;top:0;z-index:15;border-radius:0 0 10px 10px;margin:0 calc(-1*max(2vw,12px))}
+  .transport{order:2;margin-top:0}
+  .pad{order:3;display:flex;flex-direction:column;padding:10px;gap:12px}
+  .stripwrap{order:4;margin-top:0}.queue{order:5;margin-top:0}
+  .p-robot{order:1}.p-shots{order:2}.p-states{order:3}.p-undo{order:4}.p-big{order:5}.p-sum{order:6}.p-notes{order:7}.p-log{order:8}
+  .pad h2{font-size:16px;margin-bottom:6px}
+}
+@media(max-width:600px){
+  header{gap:6px;padding:6px 10px}header h1{font-size:17px}#matchTitle{order:5;flex-basis:100%;font-size:13px}
+  #newBtn,#localBtn,#ytCtlLbl,#sync{display:none}.ph-only{display:block}header h1 i{box-shadow:0 0 0 3px var(--sync-c,transparent)}
+  .transport button{min-height:40px;padding:0 9px}#playBtn{min-width:64px}.pad{gap:10px}
+  #toast{bottom:auto;top:8px;z-index:60}
+  .hdr-btns{margin-left:auto}.hdr-btns>button,.hdr-btns summary{padding:0 10px}
+  .slots{grid-template-columns:repeat(4,minmax(0,1fr))!important}.slot{min-height:46px;padding:4px 2px}.slot small{font-size:11px}.slot b{font-size:16px}
+  .states{grid-template-columns:repeat(2,minmax(0,1fr))!important}.st{min-height:50px;gap:4px;padding:0 8px}.st .ss{font-size:17px}
+  .big .stat .v{font-size:26px}.transport{gap:4px}#seek{flex-basis:100%;order:-1}
+  .queue h2{flex-wrap:wrap}.qtools{flex:1 1 100%;max-width:100%}#qFilter{flex:1 1 0;width:0}#qNeed{flex:none;max-width:45%}
+}
+</style>
 <dialog id="dlg">
   <form id="mform" method="dialog">
     <h3 id="dlgTitle">New match</h3>
@@ -365,6 +415,7 @@ dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-ser
 <dialog id="teamDlg">
   <h3 id="tTitle">Team</h3>
   <label class="fld"><span>Your name</span><input id="tName"></label>
+  <label class="fld"><span>Robot I scout (opens to this robot in every match)</span><select id="tSeat"><option value="">No fixed robot</option><option value="r1">Red 1</option><option value="r2">Red 2</option><option value="b1">Blue 1</option><option value="b2">Blue 2</option></select></label>
   <div id="tAdmin" hidden>
     <p class="muted">Join code. Share it with scouts along with this page's link.</p>
     <p><span class="code" id="tCode"></span></p>
@@ -409,7 +460,7 @@ const LBL={make:'Made',miss:'Missed',tip:'Hive tip','st:collect':'→ Collecting
 const AUTO=30,TRANS=8,MATCH=158,RATES=[0.25,0.5,0.75,1,1.25,1.5,2];
 const fmt=s=>{s=Math.max(0,s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
 const secs=s=>Math.round(s)+'s';
-let tt;const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),2600)};
+let tt;const toast=(t,ms=2600)=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),ms)};
 
 /* ---------- state ---------- */
 let app,auth,db,user=null,teamId=null,me=null,isAdmin=false,teamDoc={};
@@ -423,6 +474,8 @@ const mref=id=>doc(db,'teams',teamId,'matches',id);
 const sref=k=>doc(db,'teams',teamId,'sheets',k);
 const key=(s,u)=>`${curId}_${s}_${u}`;
 
+/* ---------- offline app shell ---------- */
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 /* ---------- gate / auth ---------- */
 function gateView(v){$('#gate').hidden=!v;document.querySelectorAll('#gate [data-view]').forEach(c=>c.hidden=c.dataset.view!==v)}
 const FB=window.FIREBASE_CONFIG||{};
@@ -446,7 +499,7 @@ $('#gSignIn').onclick=async()=>{$('#gSignErr').textContent='';
 $('#gOut').onclick=()=>signOut(auth);
 async function tryEnter(t){
   try{const md=await getDoc(doc(db,'teams',t,'members',user.uid));if(!md.exists())return false;
-    teamId=t;me={uid:user.uid,name:md.data().name||'Scout'};LS.set('scout-team',t);
+    teamId=t;me={uid:user.uid,name:md.data().name||'Scout',seat:md.data().seat||''};LS.set('scout-team',t);
     try{const td=await getDoc(doc(db,'teams',t));teamDoc=td.data()||{};isAdmin=(teamDoc.admins||[]).includes(user.uid)}catch(e){teamDoc={};isAdmin=false}
     startApp();return true}catch(e){return false}}
 function gateInputs(){const t=$('#gTeam').value.trim(),c=$('#gCode').value.trim(),n=$('#gName').value.trim();
@@ -478,7 +531,7 @@ function stopApp(){flush();unsubM?.();unsubS?.();unsubM=unsubS=null;matches=[];c
 /* ---------- sync ---------- */
 function setSync(){const el=$('#sync');let t,c;
   if(dirty.size){t='Saving…';c='busy'}else if(pending){t=navigator.onLine?'Uploading…':'Offline · saved on this device';c=navigator.onLine?'busy':'off'}else{t='All synced';c='ok'}
-  el.textContent=t;el.className='pill '+c}
+  el.textContent=t;el.className='pill '+c;document.documentElement.style.setProperty('--sync-c',c==='ok'?'transparent':c==='off'?'var(--disc)':'var(--pollen)')}
 addEventListener('online',setSync);addEventListener('offline',setSync);
 function markDirty(k){dirty.add(k);if(!firstDirty)firstDirty=Date.now();clearTimeout(flushT);
   flushT=setTimeout(flush,Math.max(0,Math.min(2500,6000-(Date.now()-firstDirty))));setSync()}
@@ -537,7 +590,7 @@ function ytErr(code,id){const link=`<a href="https://www.youtube.com/watch?v=${e
 function loadVideo(m){videoFor=m.id+'|'+m.url;const p=parseYT(m.url);
   if(p)loadYT(p.id,m.start!=null?Math.max(0,m.start-3):p.start);
   else if(mode!=='file')showEmpty(true,'This match has no YouTube link. Edit it, or use Local file….','No video for this match')}
-function loadMatch(id){flush();curId=id;LS.set('scout-cur-'+teamId,id);mine.clear();others.clear();view=null;
+function loadMatch(id){flush();if(innerWidth<=1000)scrollTo({top:0,behavior:'smooth'});curId=id;LS.set('scout-cur-'+teamId,id);mine.clear();others.clear();view=null;
   unsubS?.();unsubS=onSnapshot(query(tcol('sheets'),where('matchId','==',id)),snap=>{
     if(curId!==id)return;others.clear();
     for(const d of snap.docs){const s=d.data();
@@ -547,7 +600,7 @@ function loadMatch(id){flush();curId=id;LS.set('scout-cur-'+teamId,id);mine.clea
         mine.set(d.id,s)}
       else others.set(d.id,s)}
     renderSlots();renderLog();tick()},err=>toast('Sync error: '+err.code));
-  const m=cur();if(m?.focus){const fs=SLOTS.find(s=>String(m.teams?.[s])===String(m.focus));if(fs)slot=fs}
+  const m=cur();if(me.seat&&SLOTS.includes(me.seat))slot=me.seat;else if(m?.focus){const fs=SLOTS.find(s=>String(m.teams?.[s])===String(m.focus));if(fs)slot=fs}
   renderAll();if(m)loadVideo(m);else{videoFor=null;showEmpty(true)}}
 
 /* ---------- data ---------- */
@@ -572,6 +625,20 @@ function stats(m,evIn,now){
 function stateAt(ev,t){let r=null;for(const e of ev)if(e.type.startsWith('st:')&&e.t<=t&&(!r||e.t>=r.t))r=e;return r?r.type.slice(3):null}
 function myRobotSheet(){const m=cur(),k=key(slot,me.uid);let s=mine.get(k);
   if(!s){s={matchId:m.id,slot,scout:me.uid,scoutName:me.name,team:m.teams?.[slot]||'',events:[],notes:''};mine.set(k,s)}return s}
+/* Change entries in any sheet I may edit: my own (batched like normal entries) or, for mentors, a teammate's (written at once). */
+function sheetFor(s,u,name){const k=key(s,u),map=u===me.uid?mine:others;let sh=map.get(k);
+  if(!sh){sh={matchId:curId,slot:s,scout:u,scoutName:u===me.uid?me.name:(name||'Teammate'),team:cur()?.teams?.[s]||'',events:[],notes:''};map.set(k,sh)}return sh}
+function putEntry(s,u,e,name){const k=key(s,u),sh=sheetFor(s,u,name);sh.events=sh.events.filter(x=>x.id!==e.id).concat([e]);
+  if(u===me.uid){const q=pd(k);q.dels.delete(e.id);q.adds.set(e.id,e);markDirty(k)}
+  else{setDoc(sref(k),{matchId:sh.matchId,slot:s,scout:u,scoutName:sh.scoutName,team:sh.team||'',events:{[e.id]:e},updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code));
+    const m=cur();if(m&&!m.scouted?.[s]?.[u])updateDoc(mref(m.id),{[`scouted.${s}.${u}`]:sh.scoutName}).catch(()=>{})}}
+function dropEntry(s,u,id){const k=key(s,u),sh=(u===me.uid?mine:others).get(k);if(!sh)return;sh.events=sh.events.filter(x=>x.id!==id);
+  if(u===me.uid){const q=pd(k);q.adds.delete(id);q.dels.add(id);markDirty(k)}
+  else setDoc(sref(k),{events:{[id]:deleteField()},updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code))}
+function saveEdit(){const x=editing2;if(!x)return;const u=x.uid,old=evsOf(x.slot,u).find(e=>e.id===x.id);if(!old){editing2=null;renderLog();return}
+  const name=sheetOf(x.slot,u)?.scoutName,ne={...old,type:x.type,t:+x.t.toFixed(2)};
+  if(x.to!==x.slot){dropEntry(x.slot,u,x.id);putEntry(x.to,u,ne,name);toast(`Moved to ${SN[x.to]}`)}else{putEntry(x.slot,u,ne,name);toast('Entry updated')}
+  editing2=null;renderLog();renderViewSel();tick()}
 function add(type){const m=cur();if(!m){toast('Pick or add a match first');return}if(!mode){toast('Load a video first');return}
   if(view&&view!==me.uid){view=null;renderSlots()}
   const s=myRobotSheet(),e={id:uid(),t:+P.t().toFixed(2),type,at:Date.now()};s.events.push(e);pd(key(slot,me.uid)).adds.set(e.id,e);markDirty(key(slot,me.uid));
@@ -602,8 +669,12 @@ function renderViewSel(){const m=cur(),sel=$('#viewSel');if(!m||!me){sel.innerHT
   const opts=[{u:me.uid,n:'Your entries',c:evsOf(slot,me.uid).length}];
   for(const s of others.values())if(s.slot===slot)opts.push({u:s.scout,n:s.scoutName||'Teammate',c:s.events?.length||0});
   if(view&&!opts.some(o=>o.u===view))view=null;
-  sel.disabled=opts.length<2;sel.innerHTML=opts.map(o=>`<option value="${esc(o.u)}" ${o.u===vu()?'selected':''}>${esc(o.n)} (${o.c})</option>`).join('');
-  $('#roNote').hidden=vu()===me.uid}
+  sel.disabled=opts.length<2;$('.viewrow').classList.toggle('solo',opts.length<2);sel.innerHTML=opts.map(o=>`<option value="${esc(o.u)}" ${o.u===vu()?'selected':''}>${esc(o.n)} (${o.c})</option>`).join('');
+  const other=vu()!==me.uid,nm=[...others.values()].find(x=>x.scout===vu())?.scoutName||'a teammate';
+  $('#roNote').hidden=!other;$('#roNote').classList.toggle('admin',other&&isAdmin);
+  $('#roNote').textContent=other?(isAdmin?`You're viewing ${nm}'s entries. As a mentor you can Edit or Delete them in the log. Pressing a scoring key switches back to yours.`:`You're viewing ${nm}'s entries (read-only). Pressing a scoring key switches back to yours.`):'';
+  const dn=!!cur()?.done?.[slot]?.[me.uid];$('#doneBtn').classList.toggle('on',dn);$('#doneBtn').textContent=dn?SN[slot]+' done ✓':'Mark '+SN[slot]+' done';
+  $('#seatNote').textContent=me.seat?'you scout '+SN[me.seat]+' · keys 1–4':'keys 1–4'}
 function renderSlots(){const m=cur();
   $('#slots').innerHTML=SLOTS.map((s,i)=>`<button class="slot ${s[0]} ${s===slot?'on':''}" data-s="${s}"><small>${SN[s]} · ${i+1}</small><b>${esc(m?.teams?.[s]||'—')}</b></button>`).join('');
   const tn=m?.teams?.[slot];$('#notesFor').textContent=SN[slot]+(tn?' · '+tn:'');
@@ -613,17 +684,28 @@ function renderSlots(){const m=cur();
   n.disabled=!m||!me||vu()!==me.uid}
 $('#states').innerHTML=Object.entries(ST).map(([k,v])=>`<button class="st" data-a="st:${k}" style="--c:${v.c}"><kbd>${v.k}</kbd><span class="sn">${v.n}</span><span class="ss" id="ss-${k}">0s</span></button>`).join('');
 function renderQueue(){const f=$('#qFilter').value.trim().toLowerCase();
-  const list=matches.filter(m=>!f||[m.event,m.label,...SLOTS.map(s=>m.teams?.[s])].join(' ').toLowerCase().includes(f));
+  const need=$('#qNeed').value==='need',mySlot=me?.seat||slot;$('#qNeed').options[1].textContent='Needs '+SN[mySlot];
+  const isDone=(m,s)=>Object.keys(m.done?.[s]||{}).length>0;
+  const list=matches.filter(m=>(!f||[m.event,m.label,...SLOTS.map(s=>m.teams?.[s])].join(' ').toLowerCase().includes(f))&&(!need||!isDone(m,mySlot)));
   $('#qCount').textContent=matches.length?matches.length+(matches.length===1?' match':' matches'):'';
-  if(!list.length){$('#qList').innerHTML=`<li class="qempty">${matches.length?'No matches match that filter.':'No matches yet. Add one, or bulk-paste a list of timestamped links. Everyone on the team sees this queue.'}</li>`;return}
+  if(!list.length){$('#qList').innerHTML=`<li class="qempty">${matches.length?(need?'Every match has '+SN[mySlot]+' done.':'No matches match that filter.'):'No matches yet. Add one, or bulk-paste a list of timestamped links. Everyone on the team sees this queue.'}</li>`;return}
   $('#qList').innerHTML=list.slice().reverse().map(m=>{
-    const tms=SLOTS.map(s=>{const sc=Object.values(m.scouted?.[s]||{});return`<span class="tm ${s[0]} ${sc.length?'':'dim'}" title="${esc(sc.length?'Scouted by '+sc.join(', '):'Not scouted yet')}">${esc(m.teams?.[s]||SN[s])}</span>`}).join('');
-    const nS=new Set(SLOTS.flatMap(s=>Object.keys(m.scouted?.[s]||{}))).size;
-    return`<li class="q ${m.id===curId?'on':''}" data-id="${esc(m.id)}"><button class="qmain"><span class="ql">${esc(m.label)}</span><span class="qe">${esc(m.event)}</span>${tms}<span class="qx">${nS?nS+' scout'+(nS>1?'s':''):'not scouted'}${m.start!=null?' · start ✓':''}</span></button><button class="qedit">Edit</button>${isAdmin?'<button class="qdel" aria-label="Delete">×</button>':''}</li>`}).join('')}
+    const tms=SLOTS.map(s=>{const sc=Object.values(m.scouted?.[s]||{}),dn=Object.values(m.done?.[s]||{});
+      return`<span class="tm ${s[0]} ${dn.length?'done':sc.length?'':'dim'}" title="${esc(dn.length?'Done by '+dn.join(', '):sc.length?'In progress: '+sc.join(', '):'Not scouted yet')}">${esc(m.teams?.[s]||SN[s])}</span>`}).join('');
+    const nS=new Set(SLOTS.flatMap(s=>Object.keys(m.scouted?.[s]||{}))).size,nD=SLOTS.filter(s=>isDone(m,s)).length;
+    return`<li class="q ${m.id===curId?'on':''}" data-id="${esc(m.id)}"><button class="qmain"><span class="ql">${esc(m.label)}</span><span class="qe">${esc(m.event)}</span>${tms}<span class="qx">${nD?nD+'/4 robots done':nS?nS+' scout'+(nS>1?'s':''):'not scouted'}${m.start!=null?' · start ✓':''}</span></button><button class="qedit">Edit</button>${isAdmin?'<button class="qdel" aria-label="Delete">×</button>':''}</li>`}).join('')}
+let editing2=null; /* {id,slot,uid,t,type,to} */
+function editorHTML(x){const opts=Object.entries(LBL).map(([k,v])=>`<option value="${k}" ${k===x.type?'selected':''}>${esc(v.replace('→ ',''))}</option>`).join('');
+  const rob=SLOTS.map(s=>`<option value="${s}" ${s===x.to?'selected':''}>${SN[s]}${cur()?.teams?.[s]?' · '+esc(cur().teams[s]):''}</option>`).join('');const m=cur();
+  const c=m?.start!=null?(x.t<m.start?'−':'')+fmt(Math.abs(x.t-m.start)):fmt(x.t);
+  return`<li class="editing"><div class="ed"><div class="row"><select id="edType" aria-label="Entry type">${opts}</select><select id="edRobot" aria-label="Robot">${rob}</select></div>
+  <div class="row"><button data-nudge="-1">−1 s</button><button data-nudge="-0.2">−0.2</button><span class="tval">${c}</span><button data-nudge="0.2">+0.2</button><button data-nudge="1">+1 s</button><button data-nudge="now">Use video time</button></div>
+  <div class="row"><button class="tbtn-accent" id="edSave">Save</button><button id="edCancel">Cancel</button><button data-del="${esc(x.id)}">Delete</button></div></div></li>`}
 function renderLog(){const m=cur();if(!m||!me){$('#log').innerHTML='<li class="muted">—</li>';return}
-  const own=vu()===me.uid,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t).slice(0,80);
+  const own=vu()===me.uid||isAdmin,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t).slice(0,80);
   $('#log').innerHTML=ev.length?ev.map(e=>{const ph=phaseOf(m,e.t);const c=m.start!=null?(e.t<m.start?'−':'')+fmt(Math.abs(e.t-m.start)):fmt(e.t);
-    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}<span class="ph">${ph==='trans'?'transition':(ph==='pre'||ph==='post')&&!e.type.startsWith('st:')?ph+' · not counted':ph}</span></span>${own?`<button data-del="${esc(e.id)}">Delete</button>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
+    if(editing2&&editing2.id===e.id&&editing2.uid===vu())return editorHTML(editing2);
+    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}<span class="ph">${ph==='trans'?'transition':(ph==='pre'||ph==='post')&&!e.type.startsWith('st:')?ph+' · not counted':ph}</span></span>${own?`<span class="lb"><button data-edit="${esc(e.id)}">Edit</button><button data-del="${esc(e.id)}">Delete</button></span>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
 function renderStrip(m,ev,now){const el=$('#strip');
   if(!m||m.start==null){el.innerHTML='<div class="strip-empty">Press <kbd>T</kbd>&nbsp;at the start buzzer to anchor the match clock</div>';return}
   const S=m.start,E=S+MATCH,pc=t=>((Math.min(Math.max(t,S),E)-S)/MATCH*100).toFixed(2)+'%';
@@ -657,7 +739,13 @@ function tick(){const m=cur(),now=P.t(),d=P.dur();
   $('#sumBody').innerHTML=SLOTS.map(s=>{const sh=rowSheet(s),x=stats(m,sh?.events||[],now);
     const who=sh?(sh.scout===me.uid?'you':(sh.scoutName||'').split(' ')[0]):'';
     return`<tr class="${s===slot?'on':''}"><td><span class="dot" style="background:var(--${s[0]==='r'?'red':'blue'})"></span>${esc(m.teams?.[s]||SN[s])}${who?`<small>${esc(who)}</small>`:''}</td><td class="num">${x.made}/${x.shot}</td><td class="num">${x.shot?Math.round(x.made/x.shot*100):'–'}</td><td class="num">${x.tips}</td><td class="num">${secs(x.collect)}</td><td class="num">${secs(x.launch)}</td><td class="num">${secs(x.disc)}</td></tr>`}).join('');
-  renderStrip(m,ev,now)}
+  renderStrip(m,ev,now);
+  /* reminder: a state still running at the final buzzer */
+  if(m.start!=null&&vu()===me.uid&&now>m.start+MATCH&&now<m.start+MATCH+20){const rk=m.id+slot;
+    if(!reminded.has(rk)){reminded.add(rk);const st=ev.filter(e=>e.type.startsWith('st:')&&e.t<=m.start+MATCH).sort((a,b)=>a.t-b.t).pop();
+      const k=st?.type.slice(3),run=st?m.start+MATCH-Math.max(st.t,m.start):0;
+      if(k&&k!=='idle'&&run>=15)toast(`Final buzzer: ${SN[slot]} has been “${ST[k].n}” for the last ${Math.round(run)} s. If it stopped earlier, rewind and press D (Other).`,7000)}}}
+const reminded=new Set();
 setInterval(tick,200);
 
 /* ---------- export / import ---------- */
@@ -729,15 +817,19 @@ $('#bform').addEventListener('submit',e=>{e.preventDefault();const bad=[];const 
   if(n){LS.set('scout-event',B.event.value.trim());b.commit().catch(err=>toast('Save failed: '+err.code));if(!bad.length)$('#bulk').close();toast('Added '+n+' matches to the team queue')}});
 $('#helpBtn').onclick=()=>$('#help').showModal();$('#helpClose').onclick=()=>$('#help').close();
 $('#teamBtn').onclick=async()=>{if(!me)return;$('#tTitle').textContent='Team '+teamId;$('#tName').value=me.name;$('#tMsg').textContent='';$('#tNewCode').value='';
-  $('#tAdmin').hidden=!isAdmin;$('#tCode').textContent=teamDoc.joinCode||'';$('#tMembers').innerHTML='<li class="muted">Loading…</li>';$('#teamDlg').showModal();
+  $('#tSeat').value=me.seat||'';$('#tAdmin').hidden=!isAdmin;$('#tCode').textContent=teamDoc.joinCode||'';$('#tMembers').innerHTML='<li class="muted">Loading…</li>';$('#teamDlg').showModal();
   try{const ms=await getDocs(tcol('members'));$('#tMembers').innerHTML=ms.docs.map(d=>{const x=d.data();
-    return`<li><span>${esc(x.name)}${(teamDoc.admins||[]).includes(d.id)?' <small class="muted">mentor</small>':''}</span><span class="muted">${esc(x.email)}</span></li>`}).join('')}
+    const sel=isAdmin&&d.id!==me.uid?`<select data-seat="${esc(d.id)}" aria-label="Robot for ${esc(x.name)}"><option value="">No robot</option>${SLOTS.map(s=>`<option value="${s}" ${x.seat===s?'selected':''}>${SN[s]}</option>`).join('')}</select>`:(x.seat?`<span class="muted">${SN[x.seat]||''}</span>`:'');
+    return`<li><span>${esc(x.name)}${(teamDoc.admins||[]).includes(d.id)?' <small class="muted">mentor</small>':''}</span><span class="muted">${esc(x.email)}${sel}</span></li>`}).join('')}
   catch(e){$('#tMembers').innerHTML='<li class="muted">Could not load members.</li>'}};
 $('#tClose').onclick=()=>$('#teamDlg').close();
+$('#tMembers').addEventListener('change',e=>{const id=e.target.dataset.seat;if(!id)return;
+  updateDoc(doc(db,'teams',teamId,'members',id),{seat:e.target.value}).then(()=>toast('Robot assignment saved')).catch(err=>toast('Could not save: '+err.code))});
 $('#tOut').onclick=()=>{$('#teamDlg').close();flush();LS.set('scout-team','');signOut(auth)};
 $('#tSave').onclick=async()=>{const n=$('#tName').value.trim(),c=$('#tNewCode').value.trim();
   if(!n){$('#tMsg').textContent='Enter your name.';return}if(c&&c.length<6){$('#tMsg').textContent='Join codes need 6+ characters.';return}
   try{if(n!==me.name){me.name=n;LS.set('scout-name',n);await updateDoc(doc(db,'teams',teamId,'members',me.uid),{name:n});for(const s of mine.values())s.scoutName=n}
+    const seat=$('#tSeat').value;if(seat!==(me.seat||'')){me.seat=seat;await updateDoc(doc(db,'teams',teamId,'members',me.uid),{seat});if(seat){slot=seat;renderAll()}else renderQueue()}
     if(c&&isAdmin){await updateDoc(doc(db,'teams',teamId),{joinCode:c});teamDoc.joinCode=c}
     $('#teamDlg').close();toast('Saved')}catch(e){$('#tMsg').textContent='Could not save: '+(e.code||e.message)}};
 
@@ -868,7 +960,7 @@ $('#fImport').onclick=()=>{if(!fRes)return;const{ev,rows,team}=fRes;const b=writ
   toast(`Imported ${n} match${n>1?'es':''} for team ${team}`);renderQueue();if(first)loadMatch(first)};
 
 /* ---------- wiring ---------- */
-$('#newBtn').onclick=()=>openDlg(null);$('#emptyNew').onclick=()=>openDlg(null);
+$('#newBtn').onclick=()=>openDlg(null);$('#newBtn2').onclick=()=>openDlg(null);$('#localBtn2').onclick=()=>$('#localFile').click();$('#emptyNew').onclick=()=>openDlg(null);
 $('#playBtn').onclick=()=>P.toggle();$('#shield').onclick=()=>P.toggle();
 $('#back5').onclick=()=>P.seek(P.t()-5);$('#fwd5').onclick=()=>P.seek(P.t()+5);
 function setRate(i){rateI=Math.max(0,Math.min(RATES.length-1,i));P.rate(RATES[rateI]);$('#rateBtn').textContent=RATES[rateI]+'×'}
@@ -876,7 +968,15 @@ $('#rateBtn').onclick=()=>setRate(rateI+1>=RATES.length?0:rateI+1);
 $('#startBtn').onclick=markStart;
 const goStart=()=>{const m=cur();if(m?.start!=null)P.seek(m.start-3);else toast('Mark the start first (T)')};$('#goStart').onclick=goStart;
 $('#undoBtn').onclick=undo;
-$('#qFilter').addEventListener('input',renderQueue);
+$('#qFilter').addEventListener('input',renderQueue);$('#qNeed').addEventListener('change',e=>{e.target.blur();renderQueue()});
+$('#log').addEventListener('change',e=>{if(!editing2)return;if(e.target.id==='edType')editing2.type=e.target.value;if(e.target.id==='edRobot')editing2.to=e.target.value;e.target.blur()});
+$('#doneBtn').onclick=()=>{const m=cur();if(!m||!me){toast('Pick a match first');return}const on=!!m.done?.[slot]?.[me.uid];
+  m.done=m.done||{};m.done[slot]=m.done[slot]||{};if(on)delete m.done[slot][me.uid];else m.done[slot][me.uid]=me.name;
+  updateDoc(mref(m.id),{[`done.${slot}.${me.uid}`]:on?deleteField():me.name}).catch(err=>toast('Could not save: '+err.code));
+  flush();renderViewSel();renderQueue();if(!on)toast(`${SN[slot]} marked done. Next › goes to the next match that needs it.`,3500)};
+$('#nextBtn').onclick=()=>{const s=slot,i=matches.findIndex(x=>x.id===curId);
+  const nx=matches.slice(i+1).concat(matches.slice(0,Math.max(0,i))).find(x=>!Object.keys(x.done?.[s]||{}).length);
+  if(!nx){toast(`Every match has ${SN[s]} done`);return}const keep=s;loadMatch(nx.id);if(!me.seat){slot=keep;renderAll()}};
 $('#viewSel').addEventListener('change',e=>{view=e.target.value===me.uid?null:e.target.value;e.target.blur();renderSlots();renderLog();tick()});
 $('#seek').addEventListener('input',e=>{dragging=true;$('#vt').textContent=fmt(+e.target.value)+' / '+fmt(P.dur())});
 $('#seek').addEventListener('change',e=>{P.seek(+e.target.value);dragging=false;e.target.blur()});
@@ -892,7 +992,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!
   const a=e.target.closest('[data-a]');if(a)add(a.dataset.a);
   const s=e.target.closest('[data-s]');if(s)setSlot(s.dataset.s);
   const lt=e.target.closest('.lt');if(lt){P.seek(+lt.dataset.t-2);P.play()}
-  const del=e.target.closest('[data-del]');if(del){const k=key(slot,me.uid),sh=mine.get(k);if(sh){const id=del.dataset.del;sh.events=sh.events.filter(x=>x.id!==id);pd(k).adds.delete(id);pd(k).dels.add(id);markDirty(k);renderLog();renderViewSel();tick()}}
+  const del=e.target.closest('[data-del]');if(del){const u=vu();if(u===me.uid||isAdmin){dropEntry(slot,u,del.dataset.del);editing2=null;renderLog();renderViewSel();tick()}}
+  const ed=e.target.closest('[data-edit]');if(ed){const u=vu(),en=evsOf(slot,u).find(x=>x.id===ed.dataset.edit);if(en){editing2={id:en.id,slot,uid:u,t:en.t,type:en.type,to:slot};renderLog()}}
+  const nu=e.target.closest('[data-nudge]');if(nu&&editing2){const v=nu.dataset.nudge;editing2.t=v==='now'?P.t():Math.max(0,editing2.t+(+v));renderLog();if(v!=='now')P.seek(editing2.t-1)}
+  if(e.target.closest('#edSave'))saveEdit();
+  if(e.target.closest('#edCancel')){editing2=null;renderLog()}
   const q=e.target.closest('.q');if(q){const m=matches.find(x=>x.id===q.dataset.id);if(!m)return;
     if(e.target.closest('.qedit'))openDlg(m);
     else if(e.target.closest('.qdel')){if(confirm(`Delete ${m.label} and everyone's entries for it? This can't be undone.`))delMatch(m)}

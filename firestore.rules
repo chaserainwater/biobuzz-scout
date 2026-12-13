@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// BIOBUZZ Team Scout — Firestore security rules
+// Data layout (all under one team):
+//   teams/{team}                      { name, joinCode, admins:[uid], created }
+//   teams/{team}/members/{uid}        { name, email, code, joined }
+//   teams/{team}/matches/{matchId}    { event, label, url, teams{r1,r2,b1,b2}, start, created, createdBy, scouted{slot:{uid:name}} }
+//   teams/{team}/sheets/{match_slot_uid}  one scout's entries for one robot in one match
+//                                     { matchId, slot, scout, scoutName, team, events:[{id,t,type,at}], notes, updatedAt }
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function teamPath(t) { return /databases/$(database)/documents/teams/$(t); }
+    function isMember(t) {
+      return signedIn() && exists(/databases/$(database)/documents/teams/$(t)/members/$(request.auth.uid));
+    }
+    function isAdmin(t) {
+      return signedIn() && request.auth.uid in get(teamPath(t)).data.admins;
+    }
+
+    match /teams/{t} {
+      allow read: if isMember(t);
+      // Anyone signed in can create a team that doesn't exist yet; they become its only admin.
+      allow create: if signedIn()
+        && request.resource.data.admins == [request.auth.uid]
+        && request.resource.data.joinCode is string
+        && request.resource.data.joinCode.size() >= 6;
+      allow update: if isAdmin(t)
+        && request.resource.data.admins == resource.data.admins;
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow read: if isMember(t) || (signedIn() && uid == request.auth.uid);
+        // Join: only yourself, and only with the team's current join code.
+        allow create: if signedIn() && uid == request.auth.uid
+          && request.resource.data.code == get(teamPath(t)).data.joinCode;
+        // Rename yourself or pick your robot; a mentor can assign robots. The stored code can't change.
+        allow update: if (signedIn() && uid == request.auth.uid || isAdmin(t))
+          && request.resource.data.code == resource.data.code;
+        allow delete: if isAdmin(t) || (signedIn() && uid == request.auth.uid);
+      }
+
+      match /matches/{m} {
+        allow read, create, update: if isMember(t);
+        allow delete: if isAdmin(t);
+      }
+
+      match /sheets/{s} {
+        allow read: if isMember(t);
+        // You write your own sheet (doc id ends with your uid). A mentor may also fix a teammate's
+        // sheet, but can never change whose sheet it is.
+        allow create: if isMember(t) && (
+          (request.resource.data.scout == request.auth.uid && s.matches('.*_' + request.auth.uid))
+          || (isAdmin(t) && s.matches('.*_' + request.resource.data.scout)));
+        allow update: if isMember(t) && (
+          (resource.data.scout == request.auth.uid && request.resource.data.scout == request.auth.uid)
+          || (isAdmin(t) && request.resource.data.scout == resource.data.scout));
+        allow delete: if isMember(t)
+          && (resource.data.scout == request.auth.uid || isAdmin(t));
+      }
+    }
+  }
+}
