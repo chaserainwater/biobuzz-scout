@@ -647,22 +647,29 @@ function putEntry(s,u,e,name){const k=key(s,u),sh=sheetFor(s,u,name);sh.events=s
   if(u===me.uid){const q=pd(k);q.dels.delete(e.id);q.adds.set(e.id,e);markDirty(k)}
   else{setDoc(sref(k),{matchId:sh.matchId,slot:s,scout:u,scoutName:sh.scoutName,team:sh.team||'',events:{[e.id]:e},updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code));
     const m=cur();if(m&&!m.scouted?.[s]?.[u])updateDoc(mref(m.id),{[`scouted.${s}.${u}`]:sh.scoutName}).catch(()=>{})}}
-function dropEntry(s,u,id){const k=key(s,u),sh=(u===me.uid?mine:others).get(k);if(!sh)return;sh.events=sh.events.filter(x=>x.id!==id);
-  if(u===me.uid){const q=pd(k);q.adds.delete(id);q.dels.add(id);markDirty(k)}
-  else setDoc(sref(k),{events:{[id]:deleteField()},updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code))}
+function dropEntry(s,u,id){const k=key(s,u),sh=(u===me.uid?mine:others).get(k);if(!sh)return;
+  const ids=[id,...sh.events.filter(x=>x.pair===id&&x.auto).map(x=>x.id)];sh.events=sh.events.filter(x=>!ids.includes(x.id));
+  if(u===me.uid){const q=pd(k);for(const i of ids){q.adds.delete(i);q.dels.add(i)}markDirty(k)}
+  else setDoc(sref(k),{events:Object.fromEntries(ids.map(i=>[i,deleteField()])),updatedAt:serverTimestamp()},{merge:true}).catch(err=>toast('Save failed: '+err.code))}
 function saveEdit(){const x=editing2;if(!x)return;const u=x.uid,old=evsOf(x.slot,u).find(e=>e.id===x.id);if(!old){editing2=null;renderLog();return}
   const name=sheetOf(x.slot,u)?.scoutName,ne={...old,type:x.type,t:+x.t.toFixed(2)};
   if(x.to!==x.slot){dropEntry(x.slot,u,x.id);putEntry(x.to,u,ne,name);toast(`Moved to ${SN[x.to]}`)}else{putEntry(x.slot,u,ne,name);toast('Entry updated')}
   editing2=null;renderLog();renderViewSel();tick()}
 function add(type){const m=cur();if(!m){toast('Pick or add a match first');return}if(!mode){toast('Load a video first');return}
   if(view&&view!==me.uid){view=null;renderSlots()}
-  const s=myRobotSheet(),e={id:uid(),t:+P.t().toFixed(2),type,at:Date.now()};s.events.push(e);pd(key(slot,me.uid)).adds.set(e.id,e);markDirty(key(slot,me.uid));
+  const s=myRobotSheet(),k=key(slot,me.uid),now=Date.now(),e={id:uid(),t:+P.t().toFixed(2),type,at:now};
+  /* Backup: a shot means the robot is launching. If the scout didn't switch state, enter Launching just before the shot. */
+  if((type==='make'||type==='miss')&&(m.start==null||(e.t>=m.start-0.5&&e.t<=m.start+MATCH+0.5))&&stateAt(s.events,e.t)!=='launch'){
+    const ae={id:uid(),t:+Math.max(0,e.t-0.01).toFixed(2),type:'st:launch',at:now-1,auto:true,pair:e.id};s.events.push(ae);pd(k).adds.set(ae.id,ae);
+    const sb=document.querySelector('[data-a="st:launch"]');if(sb){sb.classList.add('hit');setTimeout(()=>sb.classList.remove('hit'),250)}}
+  s.events.push(e);pd(k).adds.set(e.id,e);markDirty(k);
   renderLog();renderViewSel();tick();
   const b=document.querySelector(`[data-a="${type}"]`);if(b){b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),150)}}
 function undo(){let best=null,bk=null;
   for(const[k,s]of mine)for(const e of s.events)if(!best||e.at>best.at){best=e;bk=k}
   if(!best){toast('Nothing of yours to undo in this match');return}
-  const s=mine.get(bk);s.events=s.events.filter(e=>e!==best);pd(bk).adds.delete(best.id);pd(bk).dels.add(best.id);markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
+  const s=mine.get(bk),gone=s.events.filter(e=>e===best||e.pair===best.id);s.events=s.events.filter(e=>!gone.includes(e));
+  for(const g of gone){pd(bk).adds.delete(g.id);pd(bk).dels.add(g.id)}markDirty(bk);renderLog();renderViewSel();tick();toast('Removed '+LBL[best.type]+' · '+SN[s.slot])}
 function markStart(){const m=cur();if(!m||!mode){toast('Load a match first');return}
   const t=+P.t().toFixed(2),old=m.start,wasAuto=!!m.startAuto;
   if(old!=null&&!wasAuto&&m.startBy&&m.startBy!==me.uid&&Math.abs(t-old)>1&&!confirm(`${m.startByName||'A teammate'} marked this match's start at ${fmt(old)}. Replace it with ${fmt(t)} for everyone?`))return;
@@ -720,7 +727,7 @@ function renderLog(){const m=cur();if(!m||!me){$('#log').innerHTML='<li class="m
   const own=vu()===me.uid||isAdmin,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t).slice(0,80);
   $('#log').innerHTML=ev.length?ev.map(e=>{const ph=phaseOf(m,e.t);const c=m.start!=null?(e.t<m.start?'−':'')+fmt(Math.abs(e.t-m.start)):fmt(e.t);
     if(editing2&&editing2.id===e.id&&editing2.uid===vu())return editorHTML(editing2);
-    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}<span class="ph">${ph==='trans'?'transition':(ph==='pre'||ph==='post')&&!e.type.startsWith('st:')?ph+' · not counted':ph}</span></span>${own?`<span class="lb"><button data-edit="${esc(e.id)}">Edit</button><button data-del="${esc(e.id)}">Delete</button></span>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
+    return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}${e.auto?' <small class="muted">(from shot)</small>':''}<span class="ph">${ph==='trans'?'transition':(ph==='pre'||ph==='post')&&!e.type.startsWith('st:')?ph+' · not counted':ph}</span></span>${own?`<span class="lb"><button data-edit="${esc(e.id)}">Edit</button><button data-del="${esc(e.id)}">Delete</button></span>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
 function renderStrip(m,ev,now){const el=$('#strip');
   if(!m||m.start==null){el.innerHTML='<div class="strip-empty">Press <kbd>T</kbd>&nbsp;at the start buzzer to anchor the match clock</div>';return}
   const S=m.start,E=S+MATCH,pc=t=>((Math.min(Math.max(t,S),E)-S)/MATCH*100).toFixed(2)+'%';
