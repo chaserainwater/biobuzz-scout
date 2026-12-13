@@ -209,7 +209,7 @@ tr.on td{font-weight:700}
 td small{color:var(--mute);font-weight:400;margin-left:4px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
 #notes{width:100%;min-height:56px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font-size:15px}
-.log{max-height:230px;overflow:auto;margin:0;padding:0;list-style:none;font-size:14px}
+.log{max-height:min(420px,60vh);overflow:auto;margin:0;padding:0;list-style:none;font-size:14px}
 .log li{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)}
 .log li button{min-height:28px;padding:0 8px;font-size:13px}
 .log .lt{color:var(--mute);cursor:pointer;font-family:"Barlow Condensed",sans-serif;font-size:15px}
@@ -724,7 +724,7 @@ function editorHTML(x){const opts=Object.entries(LBL).map(([k,v])=>`<option valu
   <div class="row"><button data-nudge="-1">−1 s</button><button data-nudge="-0.2">−0.2</button><span class="tval">${c}</span><button data-nudge="0.2">+0.2</button><button data-nudge="1">+1 s</button><button data-nudge="now">Use video time</button></div>
   <div class="row"><button class="tbtn-accent" id="edSave">Save</button><button id="edCancel">Cancel</button><button data-del="${esc(x.id)}">Delete</button></div></div></li>`}
 function renderLog(){const m=cur();if(!m||!me){$('#log').innerHTML='<li class="muted">—</li>';return}
-  const own=vu()===me.uid||isAdmin,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t).slice(0,80);
+  const own=vu()===me.uid||isAdmin,ev=[...evsOf(slot,vu())].sort((a,b)=>b.t-a.t);
   $('#log').innerHTML=ev.length?ev.map(e=>{const ph=phaseOf(m,e.t);const c=m.start!=null?(e.t<m.start?'−':'')+fmt(Math.abs(e.t-m.start)):fmt(e.t);
     if(editing2&&editing2.id===e.id&&editing2.uid===vu())return editorHTML(editing2);
     return`<li><span class="lt" data-t="${+e.t}" title="Video ${fmt(e.t)}">${c}</span><span>${esc(LBL[e.type]||e.type)}${e.auto?' <small class="muted">(from shot)</small>':''}<span class="ph">${ph==='trans'?'transition':(ph==='pre'||ph==='post')&&!e.type.startsWith('st:')?ph+' · not counted':ph}</span></span>${own?`<span class="lb"><button data-edit="${esc(e.id)}">Edit</button><button data-del="${esc(e.id)}">Delete</button></span>`:'<span></span>'}</li>`}).join(''):'<li class="muted">Nothing entered for this robot yet.</li>'}
