@@ -228,6 +228,7 @@ td small{color:var(--mute);font-weight:400;margin-left:4px}
     <div class="stat"><small>Pollen made / shot</small><span class="v" id="nMade">0</span><span class="s num" id="nShot"> / 0</span></div>
     <div class="stat"><small>Accuracy</small><span class="v" id="nPct">–</span><span class="s" id="nAuto"></span></div>
     <div class="stat"><small>Hive tips</small><span class="v" id="nTips">0</span></div>
+    <div class="cyc" id="cycLine" title="A cycle is a volley of shots: a new one starts after a gap of more than 4 s, or after 4 shots (the carry limit)."></div>
   </div>
   <div class="p-shots">
     <h2>Shots <span class="muted hint">right hand</span></h2>
@@ -244,7 +245,7 @@ td small{color:var(--mute);font-weight:400;margin-left:4px}
   <div class="undo p-undo"><button id="undoBtn">Undo my last <kbd>Z</kbd></button><button id="doneBtn">Mark done ✓</button><button id="nextBtn" title="Next match in the queue where this robot isn't done">Next ›</button></div>
   <div class="p-sum">
     <h2>This match</h2>
-    <table><thead><tr><th>Robot</th><th>Made/Shot</th><th>%</th><th>Tips</th><th>Coll.</th><th>Launch</th><th>Disc.</th></tr></thead><tbody id="sumBody"></tbody></table>
+    <table><thead><tr><th>Robot</th><th>Made/Shot</th><th>%</th><th>Tips</th><th title="Cycles (shot volleys)">Cyc.</th><th>Coll.</th><th>Launch</th><th>Disc.</th></tr></thead><tbody id="sumBody"></tbody></table>
   </div>
   <div class="p-notes">
     <h2>Notes <span class="muted" id="notesFor"></span></h2>
@@ -312,6 +313,7 @@ dialog h3,#gate h3{margin:0 0 12px;font:700 24px/1.1 "Barlow Condensed",sans-ser
 
 <style>
 .undo button{min-height:44px}
+.cyc{grid-column:1/-1;font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 14px}.cyc b{color:var(--ink);font-family:"Barlow Condensed",sans-serif;font-size:17px}
 .ph-only{display:none}
 .viewrow.solo{display:none}
 #doneBtn.on{background:var(--ok);border-color:var(--ok);color:#fff}
@@ -610,18 +612,29 @@ const evsOf=(s,u)=>sheetOf(s,u)?.events||[];
 function phaseOf(m,t){if(m.start==null)return'';const r=t-m.start;return r<0?'pre':r<AUTO?'auto':r<AUTO+TRANS?'trans':r<=MATCH?'tele':'post'}
 function stats(m,evIn,now){
   const ev=[...evIn].sort((a,b)=>a.t-b.t);
-  const o={shot:0,made:0,tips:0,autoShot:0,autoMade:0,collect:0,launch:0,idle:0,disc:0,n:ev.length};
+  const o={shot:0,made:0,tips:0,autoShot:0,autoMade:0,collect:0,launch:0,idle:0,disc:0,n:ev.length,
+    cycles:0,autoCycles:0,teleCycles:0,cycleTime:null,shotsPerCycle:null,madePerCycle:null,firstShot:null,collectStint:null,launchStint:null};
   const inMatch=e=>m.start==null||(e.t>=m.start-0.5&&e.t<=m.start+MATCH+0.5);
   for(const e of ev){if(!inMatch(e))continue;if(e.type==='make'||e.type==='miss'){o.shot++;const a=phaseOf(m,e.t)==='auto';if(a)o.autoShot++;if(e.type==='make'){o.made++;if(a)o.autoMade++}}if(e.type==='tip')o.tips++}
+  /* Cycles: a volley of shots. A new cycle starts after a gap of more than CYCLE_GAP s or once 4 shots
+     (the BIOBUZZ carry limit) have been launched. Uses only shots, so it works even if states weren't marked. */
+  const shots=ev.filter(e=>(e.type==='make'||e.type==='miss')&&inMatch(e));const vol=[];
+  for(const e of shots){const v=vol[vol.length-1];if(v&&e.t-v.last<=CYCLE_GAP&&v.n<4){v.n++;v.last=e.t;if(e.type==='make')v.made++}else vol.push({t:e.t,last:e.t,n:1,made:e.type==='make'?1:0})}
+  o.cycles=vol.length;if(vol.length){o.shotsPerCycle=o.shot/vol.length;o.madePerCycle=o.made/vol.length}
+  if(m.start!=null){o.autoCycles=vol.filter(v=>v.t-m.start<AUTO).length;const tv=vol.filter(v=>v.t-m.start>=AUTO);o.teleCycles=tv.length;
+    if(tv.length>=2)o.cycleTime=(tv[tv.length-1].t-tv[0].t)/(tv.length-1);if(shots.length)o.firstShot=Math.max(0,shots[0].t-m.start)}
   const st=ev.filter(e=>e.type.startsWith('st:'));if(!st.length)return o;
+  const stint={collect:[],launch:[]};
   const last=ev[ev.length-1].t;
   let end=m.start!=null?m.start+MATCH:Math.max(last,now??0);
   if(now!=null&&m.start!=null)end=Math.min(end,Math.max(now,last));
   const lo=m.start!=null?m.start:-Infinity;
   st.forEach((e,i)=>{const a=Math.max(e.t,lo),b=Math.min(i+1<st.length?st[i+1].t:end,end);if(b<=a)return;let d=b-a;
     if(m.start!=null){const ta=m.start+AUTO,tb=ta+TRANS;d-=Math.max(0,Math.min(b,tb)-Math.max(a,ta))}
-    o[e.type.slice(3)]+=d});
+    const k=e.type.slice(3);o[k]+=d;if(stint[k]&&d>=0.5)stint[k].push(d)});
+  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;o.collectStint=avg(stint.collect);o.launchStint=avg(stint.launch);
   return o}
+const CYCLE_GAP=4;
 function stateAt(ev,t){let r=null;for(const e of ev)if(e.type.startsWith('st:')&&e.t<=t&&(!r||e.t>=r.t))r=e;return r?r.type.slice(3):null}
 function myRobotSheet(){const m=cur(),k=key(slot,me.uid);let s=mine.get(k);
   if(!s){s={matchId:m.id,slot,scout:me.uid,scoutName:me.name,team:m.teams?.[slot]||'',events:[],notes:''};mine.set(k,s)}return s}
@@ -735,10 +748,12 @@ function tick(){const m=cur(),now=P.t(),d=P.dur();
   const o=stats(m,ev,now);
   $('#nMade').textContent=o.made;$('#nShot').textContent=' / '+o.shot;$('#nPct').textContent=o.shot?Math.round(o.made/o.shot*100)+'%':'–';
   $('#nAuto').textContent=o.autoShot?' auto '+o.autoMade+'/'+o.autoShot:'';$('#nTips').textContent=o.tips;
+  const f1=v=>v==null?'–':(Math.round(v*10)/10).toString();
+  $('#cycLine').innerHTML=o.cycles?`<span><b>${o.cycles}</b> cycles${m.start!=null?` (${o.autoCycles} auto)`:''}</span><span><b>${o.cycleTime!=null?Math.round(o.cycleTime)+' s':'–'}</b> teleop cycle</span><span><b>${f1(o.shotsPerCycle)}</b> shots / cycle</span><span><b>${o.firstShot!=null?fmt(o.firstShot):'–'}</b> first shot</span>`:'<span>Cycles appear after the first shot.</span>';
   for(const k in ST)$('#ss-'+k).textContent=secs(o[k]);
   $('#sumBody').innerHTML=SLOTS.map(s=>{const sh=rowSheet(s),x=stats(m,sh?.events||[],now);
     const who=sh?(sh.scout===me.uid?'you':(sh.scoutName||'').split(' ')[0]):'';
-    return`<tr class="${s===slot?'on':''}"><td><span class="dot" style="background:var(--${s[0]==='r'?'red':'blue'})"></span>${esc(m.teams?.[s]||SN[s])}${who?`<small>${esc(who)}</small>`:''}</td><td class="num">${x.made}/${x.shot}</td><td class="num">${x.shot?Math.round(x.made/x.shot*100):'–'}</td><td class="num">${x.tips}</td><td class="num">${secs(x.collect)}</td><td class="num">${secs(x.launch)}</td><td class="num">${secs(x.disc)}</td></tr>`}).join('');
+    return`<tr class="${s===slot?'on':''}"><td><span class="dot" style="background:var(--${s[0]==='r'?'red':'blue'})"></span>${esc(m.teams?.[s]||SN[s])}${who?`<small>${esc(who)}</small>`:''}</td><td class="num">${x.made}/${x.shot}</td><td class="num">${x.shot?Math.round(x.made/x.shot*100):'–'}</td><td class="num">${x.tips}</td><td class="num">${x.cycles}</td><td class="num">${secs(x.collect)}</td><td class="num">${secs(x.launch)}</td><td class="num">${secs(x.disc)}</td></tr>`}).join('');
   renderStrip(m,ev,now);
   /* reminder: a state still running at the final buzzer */
   if(m.start!=null&&vu()===me.uid&&now>m.start+MATCH&&now<m.start+MATCH+20){const rk=m.id+slot;
@@ -757,12 +772,12 @@ async function allData(){flush();toast('Gathering team data…');
   const [ms,ss]=await Promise.all([getDocs(tcol('matches')),getDocs(tcol('sheets'))]);
   const mm=new Map(ms.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
   return{mm,sheets:ss.docs.map(d=>{const x=d.data();x.events=evArr(x.events);return x}).filter(s=>mm.has(s.matchId))}}
-const r1=v=>Math.round(v*10)/10;
+const r1=v=>Math.round(v*10)/10,o1=v=>v==null?'':r1(v);
 document.querySelector('details.menu').addEventListener('click',e=>{if(e.target.closest('button'))e.currentTarget.open=false});
 $('#expSum').onclick=async()=>{try{const{mm,sheets}=await allData();
-  const r=[['event','match','slot','alliance','team','scout','pollen_shot','pollen_made','accuracy_pct','auto_shot','auto_made','teleop_shot','teleop_made','hive_tips','collect_s','launch_s','other_s','disconnected_s','start_marked','notes','video']];
+  const r=[['event','match','slot','alliance','team','scout','pollen_shot','pollen_made','accuracy_pct','auto_shot','auto_made','teleop_shot','teleop_made','hive_tips','collect_s','launch_s','other_s','disconnected_s','cycles','auto_cycles','teleop_cycles','teleop_cycle_s','shots_per_cycle','made_per_cycle','first_shot_s','avg_collect_stint_s','avg_launch_stint_s','start_marked','notes','video']];
   for(const s of sheets){if(!s.events?.length&&!s.notes)continue;const m=mm.get(s.matchId),x=stats(m,s.events||[],null);
-    r.push([m.event,m.label,SN[s.slot],s.slot[0]==='r'?'red':'blue',m.teams?.[s.slot]||s.team||'',s.scoutName,x.shot,x.made,x.shot?Math.round(x.made/x.shot*100):'',x.autoShot,x.autoMade,x.shot-x.autoShot,x.made-x.autoMade,x.tips,r1(x.collect),r1(x.launch),r1(x.idle),r1(x.disc),m.start!=null?'yes':'no',s.notes||'',m.url||''])}
+    r.push([m.event,m.label,SN[s.slot],s.slot[0]==='r'?'red':'blue',m.teams?.[s.slot]||s.team||'',s.scoutName,x.shot,x.made,x.shot?Math.round(x.made/x.shot*100):'',x.autoShot,x.autoMade,x.shot-x.autoShot,x.made-x.autoMade,x.tips,r1(x.collect),r1(x.launch),r1(x.idle),r1(x.disc),x.cycles,x.autoCycles,x.teleCycles,o1(x.cycleTime),o1(x.shotsPerCycle),o1(x.madePerCycle),o1(x.firstShot),o1(x.collectStint),o1(x.launchStint),m.start!=null?'yes':'no',s.notes||'',m.url||''])}
   if(r.length<2){toast('Nothing scouted yet');return}dl(`team${teamId}-robot-matches-${stamp()}.csv`,csv(r),'text/csv')}catch(e){toast('Export failed: '+(e.code||e.message))}};
 $('#expEv').onclick=async()=>{try{const{mm,sheets}=await allData();const r=[['event','match','slot','team','scout','type','video_s','match_s','phase']];
   for(const s of sheets){const m=mm.get(s.matchId);[...(s.events||[])].sort((a,b)=>a.t-b.t).forEach(e=>r.push([m.event,m.label,SN[s.slot],m.teams?.[s.slot]||'',s.scoutName,e.type.replace('st:','state_'),e.t,m.start!=null?(e.t-m.start).toFixed(2):'',phaseOf(m,e.t)]))}
@@ -771,12 +786,14 @@ $('#expTeam').onclick=async()=>{try{const{mm,sheets}=await allData();
   const rm=new Map();/* one record per robot-match: if several scouts covered it, use the most complete sheet */
   for(const s of sheets){if(!s.events?.length)continue;const m=mm.get(s.matchId),tn=(m.teams?.[s.slot]||s.team||'').trim();if(!tn)continue;
     const k=s.matchId+'|'+s.slot,prev=rm.get(k);if(!prev||s.events.length>prev.n)rm.set(k,{tn,n:s.events.length,list:[stats(m,s.events,null)]})}
-  const F=['shot','made','autoShot','autoMade','tips','collect','launch','disc'],teams=new Map();
-  for(const{tn,list}of rm.values()){const avg={};F.forEach(f=>avg[f]=list.reduce((a,x)=>a+x[f],0)/list.length);
-    const t=teams.get(tn)||teams.set(tn,{n:0,dc:0,sum:Object.fromEntries(F.map(f=>[f,0]))}).get(tn);t.n++;if(avg.disc>0)t.dc++;F.forEach(f=>t.sum[f]+=avg[f])}
-  const r=[['team','matches_scouted','avg_pollen_shot','avg_pollen_made','accuracy_pct','avg_auto_made','avg_hive_tips','avg_collect_s','avg_launch_s','avg_disconnected_s','matches_with_disconnect']];
+  const F=['shot','made','autoShot','autoMade','tips','collect','launch','disc','cycles','teleCycles'],teams=new Map();
+  for(const{tn,list}of rm.values()){const avg={};F.forEach(f=>avg[f]=list.reduce((a,x)=>a+x[f],0)/list.length);const x0=list[0];
+    const t=teams.get(tn)||teams.set(tn,{n:0,dc:0,ct:[],fs:[],sum:Object.fromEntries(F.map(f=>[f,0]))}).get(tn);t.n++;if(avg.disc>0)t.dc++;F.forEach(f=>t.sum[f]+=avg[f]);
+    if(x0.cycleTime!=null)t.ct.push(x0.cycleTime);if(x0.firstShot!=null)t.fs.push(x0.firstShot)}
+  const mean=a=>a.length?r1(a.reduce((x,y)=>x+y,0)/a.length):'';
+  const r=[['team','matches_scouted','avg_pollen_shot','avg_pollen_made','accuracy_pct','avg_auto_made','avg_hive_tips','avg_collect_s','avg_launch_s','avg_disconnected_s','matches_with_disconnect','avg_cycles','avg_teleop_cycles','avg_teleop_cycle_s','shots_per_cycle','avg_first_shot_s']];
   [...teams.entries()].sort((a,b)=>b[1].sum.made/b[1].n-a[1].sum.made/a[1].n).forEach(([tn,t])=>{const a=f=>r1(t.sum[f]/t.n);
-    r.push([tn,t.n,a('shot'),a('made'),t.sum.shot?Math.round(t.sum.made/t.sum.shot*100):'',a('autoMade'),a('tips'),a('collect'),a('launch'),a('disc'),t.dc])});
+    r.push([tn,t.n,a('shot'),a('made'),t.sum.shot?Math.round(t.sum.made/t.sum.shot*100):'',a('autoMade'),a('tips'),a('collect'),a('launch'),a('disc'),t.dc,a('cycles'),a('teleCycles'),mean(t.ct),t.sum.cycles?r1(t.sum.shot/t.sum.cycles):'',mean(t.fs)])});
   if(r.length<2){toast('No scouted robots with team numbers yet');return}dl(`team${teamId}-averages-${stamp()}.csv`,csv(r),'text/csv')}catch(e){toast('Export failed: '+(e.code||e.message))}};
 $('#impBtn').onclick=()=>$('#impFile').click();
 $('#impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!teamId)return;
