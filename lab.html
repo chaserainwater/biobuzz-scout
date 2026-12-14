@@ -121,6 +121,10 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
 .tag.hum{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
 #crop{width:100%;height:auto;image-rendering:pixelated;background:#000;border-radius:6px;margin-top:8px}
 .refrow{display:flex;gap:10px;align-items:center;margin-top:10px}.refrow canvas{width:96px;height:48px;image-rendering:pixelated;background:#000;border-radius:4px;flex:none}.refrow .muted{font-size:12.5px;line-height:1.35}
+.teams{margin-top:12px;border-top:1px solid var(--line,#ddd);padding-top:10px}.teams .th{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.teams .tline{font-size:13.5px;line-height:1.5}.teams .ok{color:#0a7d4f;font-weight:700}.teams .warn{color:#b26a00;font-weight:700}.teams .bad{color:#c0262d;font-weight:700}
+.teams .al{font-weight:700}.teams .al.r{color:#c0262d}.teams .al.b{color:#1f5fbf}.teams code{font-size:12.5px}
+.tag.tok{background:#d7f3e6;color:#0a7d4f}.tag.tbad{background:#fde2e1;color:#c0262d}
 #refOffer{margin-top:8px}#refOffer canvas{width:96px;height:48px;image-rendering:pixelated;background:#000;border-radius:4px;vertical-align:middle;margin-right:8px}
 .big{font:700 34px/1 "Barlow Condensed",sans-serif}
 .res{display:grid;gap:6px}
@@ -156,6 +160,7 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
     <div class="stat" id="resConf"></div>
     <div class="stat" id="resCmp"></div>
     <div class="row"><button id="seekRes" disabled>Watch it</button><button class="acc" id="applyBtn" disabled>Use as match start</button></div>
+    <div class="teams" id="teamsBox"><div class="th"><b>Teams in the overlay</b><button id="teamsBtn" disabled>Check teams</button></div><div id="teamsOut" class="muted">Read after a detection, or press Check teams.</div></div>
     <div id="refOffer" hidden><canvas id="offerC" width="96" height="48"></canvas><button id="offerBtn">Save as this stream’s 2:30 picture</button><div class="muted" style="font-size:12.5px;margin-top:4px">This is the box just before the detected start. If it shows the clock at 2:30, save it so later detections on this stream ignore anything in the box before the clock appears.</div></div>
   </div>
 </aside>
@@ -361,20 +366,102 @@ async function detect(m){
   if(!ref&&before){offerG=before.g;paintGray($('#offerC'),offerG);$('#refOffer').hidden=false}
   return sd}
 let offerG=null;
-$('#detectBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);result=await detect(cur());setBusy(false);running=false;renderResult();renderList();renderAcc()};
+$('#detectBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);const m=cur();result=await detect(m);
+  if(result&&!result.fail&&!stopReq){renderResult();$('#teamsOut').textContent='Reading the overlay…';const st=$('#status').textContent;await checkTeams(m,result.t,true);status(st)}
+  setBusy(false);running=false;renderResult();renderList();renderAcc()};
 $('#batchBtn').onclick=async()=>{if(running)return;const list=filtered().filter(m=>parseYT(m.url)||localFor[m.id]);if(!list.length){toast('No matches with a video in this list');return}
   running=true;stopReq=false;setBusy(true);let ok=0,n=0;
-  for(const m of list){if(stopReq)break;n++;pick(m.id);await sleep(1200);status(`Match ${n} of ${list.length}: ${m.label}`);const r=await detect(m);if(r&&!r.fail)ok++}
+  for(const m of list){if(stopReq)break;n++;pick(m.id);await sleep(1200);status(`Match ${n} of ${list.length}: ${m.label}`);const r=await detect(m);if(r&&!r.fail){ok++;if(!stopReq)await checkTeams(m,r.t,true)}}
   setBusy(false);running=false;status(`Done: start found in ${ok} of ${n} matches.`);renderList();renderAcc();renderResult()};
 $('#stopBtn').onclick=()=>{stopReq=true};
-function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect}
+function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect;$('#teamsBtn').disabled=b||!cur()||(cur().startDetect?.t??cur().start)==null}
+
+
+/* ---------- teams check: read the overlay's team numbers and match label ----------
+   The standard FTC Live audience overlay puts two team-number cells on each side of the clock and the
+   match name ("Qualification 4 of 11") above the right half. Red and Blue can be on either side, so the
+   side colour is read from the score panels next to the clock. Team numbers come from the schedule, so
+   referee edits never change them; this is how a found match is tied to FTCScout's list. */
+const OV={cells:{L1:[0.262,0.862,0.330,0.917],L2:[0.262,0.932,0.330,0.986],R1:[0.666,0.862,0.737,0.917],R2:[0.666,0.932,0.737,0.986]},
+  label:[0.60,0.78,0.80,0.83],side:{L:[0.36,0.88,0.42,0.95],R:[0.58,0.88,0.64,0.95]}};
+const TESS='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/',TCORE='https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',TLANG='https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int';
+let ocrP=null;
+function ocrReady(){if(ocrP)return ocrP;ocrP=(async()=>{
+  if(!window.Tesseract)await new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=TESS+'tesseract.min.js';sc.onload=res;sc.onerror=()=>rej(new Error('script'));document.head.append(sc)});
+  const opt={workerPath:TESS+'worker.min.js',corePath:TCORE,langPath:TLANG};
+  const dig=await Tesseract.createWorker('eng',1,opt);await dig.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'7'});
+  const txt=await Tesseract.createWorker('eng',1,opt);await txt.setParameters({tessedit_pageseg_mode:'7'});
+  return{dig,txt}})();ocrP.catch(()=>{ocrP=null});return ocrP}
+/* a region of the video as a clean black-on-white (or white-on-black) picture for the text reader */
+function regionPic(fr,h,inset){const R=videoRectIn();if(!R.w||!R.h||!R.src.videoWidth)return null;let b=fr;
+  if(inset){const ix=(b[2]-b[0])*0.06,iy=(b[3]-b[1])*0.08;b=[b[0]+ix,b[1]+iy,b[2]-ix,b[3]-iy]}
+  const sx=R.x+b[0]*R.w,sy=R.y+b[1]*R.h,sw=(b[2]-b[0])*R.w,sh=(b[3]-b[1])*R.h,w=Math.max(8,Math.round(sw*h/sh)),P=12;
+  const c=document.createElement('canvas');c.width=w+2*P;c.height=h+2*P;const x=c.getContext('2d',{willReadFrequently:true});
+  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality='high';x.drawImage(R.src,sx,sy,sw,sh,P,P,w,h);
+  const im=x.getImageData(P,P,w,h),d=im.data,n=w*h,g=new Float32Array(n);const hist=new Uint32Array(256);
+  for(let i=0;i<n;i++){const v=0.2126*d[i*4]+0.7152*d[i*4+1]+0.0722*d[i*4+2];g[i]=v;hist[v|0]++}
+  let lo=0,hi=255,acc=0;for(;lo<255&&(acc+=hist[lo])<n*0.01;lo++);acc=0;for(;hi>0&&(acc+=hist[hi])<n*0.01;hi--);
+  const sc=hi>lo?255/(hi-lo):1;for(let i=0;i<n;i++){const v=(g[i]-lo)*sc>=110?255:0;d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255}
+  x.putImageData(im,P,P);return c}
+function sideColour(fr){const R=videoRectIn();if(!R.w||!R.src.videoWidth)return null;const c=document.createElement('canvas');c.width=8;c.height=8;const x=c.getContext('2d',{willReadFrequently:true});
+  x.drawImage(R.src,R.x+fr[0]*R.w,R.y+fr[1]*R.h,(fr[2]-fr[0])*R.w,(fr[3]-fr[1])*R.h,0,0,8,8);const d=x.getImageData(0,0,8,8).data;let r=0,b=0;for(let i=0;i<d.length;i+=4){r+=d[i];b+=d[i+2]}
+  return r>b*1.35?'red':b>r*1.35?'blue':null}
+async function readOverlay(){const o=await ocrReady();const out={cells:{},label:'',L:sideColour(OV.side.L),R:sideColour(OV.side.R)};
+  for(const [k,fr] of Object.entries(OV.cells)){const c=regionPic(fr,80,true);if(!c)return null;const {data}=await o.dig.recognize(c);out.cells[k]={n:(data.text||'').replace(/\D/g,''),conf:Math.round(data.confidence||0)}}
+  const lc=regionPic(OV.label,60,false);if(lc){const {data}=await o.txt.recognize(lc);out.label=(data.text||'').replace(/\s+/g,' ').trim()}
+  return out}
+const oneOff=(a,b)=>a.length===b.length&&a.length>=4&&[...a].filter((ch,i)=>ch!==b[i]).length===1;
+function parseLabel(t){const m=(t||'').match(/(ualif\w*|quals?|semi\W?final|final|playoff|match)\D{0,3}(\d+)/i);if(!m)return null;const k=m[1].toLowerCase();
+  return{kind:/ualif|qual/.test(k)?'Q':/semi/.test(k)?'SF':/final/.test(k)?'F':'M',n:+m[2]}}
+/* compare what the overlay shows with the match's teams in the tool */
+function judgeTeams(m,ov){const T=m.teams||{},red=[T.r1,T.r2].map(x=>String(x||'').trim()).filter(Boolean),blue=[T.b1,T.b2].map(x=>String(x||'').trim()).filter(Boolean);
+  const cell=k=>ov.cells[k]&&ov.cells[k].conf>=55?ov.cells[k].n:'';const L=[cell('L1'),cell('L2')].filter(Boolean),R=[cell('R1'),cell('R2')].filter(Boolean);
+  const redSide=ov.L==='red'||ov.R==='blue'?'L':ov.R==='red'||ov.L==='blue'?'R':null;
+  const shownRed=redSide==='L'?L:redSide==='R'?R:[],shownBlue=redSide==='L'?R:redSide==='R'?L:[];
+  const all=[...L,...R],find=(t,pool)=>pool.includes(t)?'exact':pool.some(x=>oneOff(x,t))?'close':null;
+  const per=[...red.map(t=>({t,al:'red',on:find(t,shownRed),any:find(t,all)})),...blue.map(t=>({t,al:'blue',on:find(t,shownBlue),any:find(t,all)}))];
+  const extra=all.filter(x=>![...red,...blue].some(t=>t===x||oneOff(x,t)));
+  let status;
+  if(all.length<2)status='unread';
+  else if(extra.length)status='mismatch';
+  else if(per.length&&per.every(p=>p.on==='exact'))status='match';
+  else if(per.length&&per.every(p=>p.on))status='likely';
+  else if(per.length&&per.every(p=>p.any)&&redSide)status='sides';
+  else if(all.length<4&&per.filter(p=>p.any).length===all.length)status='partial';
+  else status='mismatch';
+  const lab=parseLabel(ov.label),mine=(m.label||'').match(/^\s*([A-Za-z]+)\s*-?\s*(\d+)/);
+  const labelOk=lab&&mine?(lab.n===+mine[2]&&(lab.kind==='M'||mine[1].toUpperCase().startsWith(lab.kind[0]))):null;
+  return{status,redSide,shownRed,shownBlue,left:L,right:R,extra,label:ov.label,labelOk,cells:ov.cells}}
+const RANK={match:5,likely:4,sides:3,partial:2,mismatch:1,unread:0};
+async function checkTeams(m,startT,quiet){
+  if(!m)return null;const base=startT??m.startDetect?.t??m.start;if(base==null){if(!quiet)toast('Find or mark the start first');return null}
+  if((mode==='yt'||FORCE_CAPTURE)&&!(await ensureCapture()))return null;
+  try{await ocrReady()}catch(e){$('#teamsOut').textContent='Couldn’t load the text reader (needs internet).';return null}
+  let best=null;
+  for(const off of [5,35,95]){if(stopReq)break;P.pause();P.rate(1);P.seek(base+off);await sleep(mode==='yt'||FORCE_CAPTURE?1400:700);
+    const ov=await readOverlay();if(!ov)continue;const j=judgeTeams(m,ov);j.t=+(base+off).toFixed(1);
+    if(!best||RANK[j.status]>RANK[best.status])best=j;if(best.status==='match')break}
+  if(!best){$('#teamsOut').textContent='Couldn’t read the video.';return null}
+  const tc={status:best.status,label:best.label||'',labelOk:best.labelOk,red:best.shownRed,blue:best.shownBlue,left:best.left,right:best.right,redSide:best.redSide,extra:best.extra,t:best.t,at:Date.now(),by:me.name};
+  m.teamCheck=tc;updateDoc(mref(m.id),{teamCheck:tc}).catch(e=>toast('Could not save: '+e.code));renderTeams();renderList();return tc}
+function renderTeams(){const m=cur(),tc=m?.teamCheck,out=$('#teamsOut');$('#teamsBtn').disabled=running||!m||(m.startDetect?.t??m.start)==null;
+  if(!m){out.textContent='';return}if(!tc){out.textContent='Read after a detection, or press Check teams.';return}
+  const T=m.teams||{},list=`<span class="al r">Red</span> ${esc([T.r1,T.r2].filter(Boolean).join(', ')||'–')} · <span class="al b">Blue</span> ${esc([T.b1,T.b2].filter(Boolean).join(', ')||'–')}`;
+  const shown=tc.redSide?`<span class="al r">Red</span> ${esc((tc.red||[]).join(', ')||'?')} · <span class="al b">Blue</span> ${esc((tc.blue||[]).join(', ')||'?')}`:`left ${esc((tc.left||[]).join(', ')||'?')} · right ${esc((tc.right||[]).join(', ')||'?')}`;
+  const head={match:'<span class="ok">✓ Teams match this match</span>',likely:'<span class="ok">✓ Teams match</span> <span class="muted">(one digit read unclearly)</span>',
+    sides:'<span class="warn">Same teams, but Red and Blue are swapped</span> compared with this match in the tool',partial:'<span class="warn">Only some team numbers could be read</span>; the ones read fit this match',
+    mismatch:'<span class="bad">These aren’t this match’s teams.</span> The start may belong to a different match, or the teams in the tool are wrong.',unread:'<span class="warn">Couldn’t read the team numbers</span>: this stream’s overlay may be laid out differently.'}[tc.status];
+  const lab=tc.label?`<div class="tline">Overlay label: <code>${esc(tc.label)}</code> ${tc.labelOk===true?'<span class="ok">✓</span>':tc.labelOk===false?`<span class="bad">≠ ${esc(m.label)}</span>`:''}</div>`:'';
+  out.innerHTML=`<div class="tline">${head}</div><div class="tline">Overlay: ${shown}</div><div class="tline muted">In the tool: ${list}</div>${lab}<div class="tline muted">Read at ${fmt(tc.t)} by ${esc(tc.by||'')}</div>`}
+$('#teamsBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);$('#teamsOut').textContent='Reading the overlay…';
+  try{await checkTeams(cur(),null,false)}finally{setBusy(false);running=false;renderTeams()}};
 
 /* ---------- result + apply ---------- */
 function renderResult(){const m=cur(),sd=m?.startDetect;
   $('#resT').textContent=sd?fmt(sd.t):'–';
   $('#resConf').innerHTML=sd?`Confidence: <b>${esc(sd.conf)}</b> · ${esc(sd.how)} · ${sd.ticks} ticks <span class="muted">(${esc(sd.by||'')})</span>`:'No detection for this match yet.';
   let cmp='';if(sd&&m.start!=null){const d=sd.t-m.start;cmp=m.startAuto?`Stream estimate was ${fmt(m.start)}: the detection is ${d>=0?'+':''}${d.toFixed(1)} s from it.`:`A scout marked ${fmt(m.start)}${m.startByName?' ('+esc(m.startByName)+')':''}: difference ${d>=0?'+':''}${d.toFixed(2)} s.`}
-  $('#resCmp').innerHTML=cmp;$('#seekRes').disabled=!sd;$('#applyBtn').disabled=!sd||running}
+  $('#resCmp').innerHTML=cmp;$('#seekRes').disabled=!sd;$('#applyBtn').disabled=!sd||running;renderTeams()}
 $('#seekRes').onclick=()=>{const sd=cur()?.startDetect;if(sd){P.seek(sd.t-3);P.rate(1);P.play()}};
 $('#applyBtn').onclick=()=>{const m=cur(),sd=m?.startDetect;if(!sd)return;
   if(m.start!=null&&!m.startAuto&&Math.abs(m.start-sd.t)>0.05&&!confirm(`${m.startByName||'A scout'} marked this match's start at ${fmt(m.start)}. Replace it with the detected ${fmt(sd.t)} for everyone?`))return;
@@ -387,7 +474,7 @@ $('#applyBtn').onclick=()=>{const m=cur(),sd=m?.startDetect;if(!sd)return;
 function filtered(){const f=$('#filter').value;return matches.filter(m=>f==='all'||(f==='none'&&m.start==null)||(f==='est'&&m.startAuto)||(f==='human'&&m.start!=null&&!m.startAuto))}
 $('#filter').addEventListener('change',renderList);
 function renderList(){const L=filtered();
-  $('#mlist').innerHTML=L.length?L.slice().reverse().map(m=>{const tags=[m.start!=null&&!m.startAuto?'<span class="tag hum">scout start</span>':m.startAuto?'<span class="tag">estimate</span>':'',m.startDetect?'<span class="tag det">detected</span>':''].join(' ');
+  $('#mlist').innerHTML=L.length?L.slice().reverse().map(m=>{const tags=[m.start!=null&&!m.startAuto?'<span class="tag hum">scout start</span>':m.startAuto?'<span class="tag">estimate</span>':'',m.startDetect?'<span class="tag det">detected</span>':'',m.teamCheck?(m.teamCheck.status==='match'||m.teamCheck.status==='likely'?'<span class="tag tok">teams ✓</span>':m.teamCheck.status==='unread'?'':'<span class="tag tbad">teams ?</span>'):''].join(' ');
     return`<li data-id="${esc(m.id)}" class="${m.id===curId?'on':''}"><span class="l">${esc(m.label)}</span><span class="s">${esc(m.event||'')}${parseYT(m.url)?'':' · no link'}</span><span>${tags}</span></li>`}).join(''):'<li class="muted">No matches in this list.</li>'}
 $('#mlist').addEventListener('click',e=>{const li=e.target.closest('li[data-id]');if(li&&!running)pick(li.dataset.id)});
 function renderAcc(){const rows=matches.filter(m=>m.startDetect&&m.start!=null&&!m.startAuto&&!(m.startByName||'').endsWith('(lab)'));
