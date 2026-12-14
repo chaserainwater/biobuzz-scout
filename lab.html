@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOBUZZ Scout · Detection lab</title>
+<script>
+/* Same Firebase project as the scouting tool (index.html). */
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCX5MQSGQTmP6QCwwKhc90RriclfR0RLaY",
+  authDomain: "ftc9879-scout-biobuzz.firebaseapp.com",
+  projectId: "ftc9879-scout-biobuzz",
+  storageBucket: "ftc9879-scout-biobuzz.firebasestorage.app",
+  messagingSenderId: "630014993595",
+  appId: "1:630014993595:web:5bd503455c18f0dbb0759e"
+};
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineering bench next to the scouting clipboard — plain, measured, honest about confidence
+   IDEA: the overlay clock is a sensor; the lab shows its signal and what was read from it
+   PICTURE: the match video with the clock box drawn on it, and a strip chart of clock changes
+   COLOUR and TYPE: same paper/charcoal and pollen yellow as the scouting tool; a lab teal for detections
+   LAYOUT: video and signal chart left, steps on the right, accuracy table under the video */
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f5ef,#121310);--card:light-dark(#fff,#1c1d1a);--ink:light-dark(#1a1b16,#eceae2);
+--mute:light-dark(#6a695f,#9c9b91);--line:light-dark(#e0ded3,#2e2f2a);--soft:light-dark(#efeee6,#252622);
+--pollen:#f2c200;--lab:#0f9d8f;--red:#d43a2e;--blue:#2462c8;--ok:#1f9a5b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;min-height:40px;padding:0 12px}
+button:hover{border-color:var(--mute)}button:disabled{opacity:.5;cursor:default}
+.acc{background:var(--pollen);border-color:var(--pollen);color:#1a1600;font-weight:700}
+.lab{background:var(--lab);border-color:var(--lab);color:#fff;font-weight:700}
+:focus-visible{outline:3px solid var(--pollen);outline-offset:2px}
+.num{font-family:"Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.muted{color:var(--mute);font-size:13px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px max(2vw,12px);border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font:700 22px/1 "Barlow Condensed",sans-serif;margin:0;display:flex;align-items:center;gap:8px}
+header h1 i{width:14px;height:14px;border-radius:50%;background:var(--lab);box-shadow:inset -3px -3px 0 rgba(0,0,0,.15)}
+.beta{font:600 12px/1 Barlow,sans-serif;background:color-mix(in srgb,var(--lab) 18%,transparent);color:var(--lab);padding:3px 7px;border-radius:99px}
+header .sub{color:var(--mute);flex:1}
+header a{color:inherit}
+#gate{padding:40px max(2vw,12px);max-width:640px}
+#gate[hidden]{display:none}
+</style>
+<header><h1><i></i>Detection lab <span class="beta">beta</span></h1><span class="sub">Finds the match start from the video. Manual scouting is unchanged.</span><a href="./">← Back to scouting</a></header>
+<div id="gate"><h2>Connecting…</h2><p class="muted" id="gateMsg"></p></div>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px max(2vw,12px);align-items:start}
+.vbox{position:relative;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}
+.vbox iframe,.vbox video,#yt{position:absolute;inset:0;width:100%;height:100%;border:0}
+#boxLayer{position:absolute;inset:0;width:100%;height:100%;z-index:3;cursor:default}
+#boxLayer.draw{cursor:crosshair}
+.empty{position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;text-align:center;color:#ddd;padding:20px;background:#0d0d0b}
+.empty[hidden]{display:none}
+.transport{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
+#vt{color:var(--mute)}
+.chart{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.chart h3{margin:0 0 6px;font:700 16px/1.2 "Barlow Condensed",sans-serif;display:flex;justify-content:space-between}
+.fig{position:relative;height:130px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+</style>
+<main class="grid" id="app" hidden>
+<section>
+  <div class="vbox" id="vbox">
+    <div id="yt"></div>
+    <video id="vid" playsinline muted hidden></video>
+    <canvas id="boxLayer"></canvas>
+    <div class="empty" id="empty">Pick a match on the right.</div>
+  </div>
+  <div class="transport">
+    <button id="playBtn">Play</button><button id="back5">−5</button><button id="fwd5">+5</button>
+    <span id="vt" class="num">0:00</span>
+    <button id="localBtn">Use a video file…</button><input type="file" id="localFile" accept="video/*" hidden>
+  </div>
+  <div class="chart">
+    <h3><span>Clock signal</span><span class="muted" id="chartNote">Run a detection to see it</span></h3>
+    <div class="fig"><svg id="sig"></svg></div>
+    <p class="muted" style="margin:6px 0 0">Bars are changes inside the clock box. Teal ticks are the one-second countdown; the yellow line is the detected start (the big change just before the ticks begin).</p>
+  </div>
+
+<style>
+.acc-tbl{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.acc-tbl h3{margin:0 0 6px;font:700 16px/1.2 "Barlow Condensed",sans-serif}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:5px 6px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+th{font-size:12px;color:var(--mute);font-weight:600}
+.scroll{overflow-x:auto}
+</style>
+  <div class="acc-tbl">
+    <h3>How close is it? <span class="muted" id="accSum"></span></h3>
+    <div class="scroll"><table><thead><tr><th>Match</th><th>Event</th><th>Scout's start</th><th>Detected</th><th>Difference</th></tr></thead><tbody id="accBody"></tbody></table></div>
+    <p class="muted" style="margin:6px 0 0">Compares detections with starts a scout marked by pressing T. Scouts' own reaction time is usually 0.2–0.4 s.</p>
+  </div>
+</section>
+
+<style>
+.side{display:grid;gap:12px;position:sticky;top:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.card h2{margin:0 0 8px;font:700 18px/1.2 "Barlow Condensed",sans-serif;display:flex;gap:8px;align-items:center}
+.card h2 b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--soft);font-size:14px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);width:100%}
+.mlist{list-style:none;margin:8px 0 0;padding:0;max-height:260px;overflow:auto;border-top:1px solid var(--line)}
+.mlist li{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.mlist li.on{background:color-mix(in srgb,var(--lab) 14%,transparent)}
+.mlist .l{font:700 17px/1 "Barlow Condensed",sans-serif}
+.mlist .s{font-size:12px;color:var(--mute)}
+.tag{font-size:11px;font-weight:700;padding:2px 6px;border-radius:99px;background:var(--soft)}
+.tag.det{background:color-mix(in srgb,var(--lab) 20%,transparent);color:var(--lab)}
+.tag.hum{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+#crop{width:100%;height:auto;image-rendering:pixelated;background:#000;border-radius:6px;margin-top:8px}
+.big{font:700 34px/1 "Barlow Condensed",sans-serif}
+.res{display:grid;gap:6px}
+.stat{font-size:14px}
+#status{font-size:14px;min-height:1.3em}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:90vw}
+#toast.show{opacity:1}
+@media(max-width:1000px){.grid{grid-template-columns:minmax(0,1fr)}.side{position:static}}
+</style>
+<aside class="side">
+  <div class="card">
+    <h2><b>1</b>Pick a match</h2>
+    <select id="filter" aria-label="Which matches"><option value="all">All matches</option><option value="none">No start yet</option><option value="est">Stream estimate only</option><option value="human">Scout marked the start (for checking)</option></select>
+    <ul class="mlist" id="mlist"></ul>
+  </div>
+  <div class="card">
+    <h2><b>2</b>Clock box</h2>
+    <p class="muted" style="margin:0 0 6px">The box must cover the match clock in the overlay. The default fits the standard FTC overlay; drag on the video to draw a new one.</p>
+    <div class="row"><button id="drawBtn">Draw box</button><button id="resetBox">Default box</button></div>
+    <canvas id="crop" width="192" height="96" aria-label="What the box sees"></canvas>
+  </div>
+  <div class="card">
+    <h2><b>3</b>Detect</h2>
+    <p class="muted" style="margin:0 0 6px" id="howNote">YouTube videos are read by sharing this tab: Chrome will ask once; choose <b>this tab</b>. The video plays at 2× for up to a minute.</p>
+    <div class="row"><button class="lab" id="detectBtn">Detect start</button><button id="batchBtn">Detect all in the list</button><button id="stopBtn" disabled>Stop</button></div>
+    <div id="status" class="muted"></div>
+  </div>
+  <div class="card res" id="resCard">
+    <h2><b>4</b>Result</h2>
+    <div class="big num" id="resT">–</div>
+    <div class="stat" id="resConf"></div>
+    <div class="stat" id="resCmp"></div>
+    <div class="row"><button id="seekRes" disabled>Watch it</button><button class="acc" id="applyBtn" disabled>Use as match start</button></div>
+  </div>
+</aside>
+</main>
+<div id="toast"></div>
+
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
+import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,getDoc,updateDoc,onSnapshot,writeBatch} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const fmt=s=>{s=Math.max(0,s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+x.toFixed(1).padStart(4,'0')};
+let tt;const toast=(t,ms=3000)=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),ms)};
+const status=t=>{$('#status').textContent=t};
+const DEFAULT_BOX=[0.427,0.839,0.528,0.927]; /* FTC Live audience overlay clock, as fractions of the video */
+let box=(()=>{try{const b=JSON.parse(LS.get('lab-box'));return Array.isArray(b)&&b.length===4?b:DEFAULT_BOX}catch(e){return DEFAULT_BOX}})();
+
+/* ---------- detector (pure) ----------
+   samples: [{t: video seconds, d: mean pixel change in the clock box vs the previous sample}]
+   Rule: find the first run of ≥3 changes spaced about one second apart (the countdown ticks).
+   The start is the earliest change in that countdown chain: the overlay switches to the auto display at
+   the buzzer (Bentonville Bash Q3, Q7, Q10: 0.25–1.0 s before the first tick). */
+function findStart(S){
+  if(S.length<8)return null;
+  const ds=S.map(s=>s.d).sort((a,b)=>a-b),noise=ds[Math.floor(ds.length*0.5)]||0,thr=Math.max(0.8,noise*2.5);
+  const ev=[];for(const s of S){if(s.d<=thr)continue;const l=ev[ev.length-1];if(l&&s.t-l.last<=0.35){l.last=s.t;l.d=Math.max(l.d,s.d)}else ev.push({t:s.t,last:s.t,d:s.d})}
+  const near1=g=>g>=0.75&&g<=1.3,near=g=>near1(g)||(g>=1.75&&g<=2.3)||(g>=2.75&&g<=3.3); /* 2–3 s gaps = ticks lost in video noise */
+  for(let i=0;i+2<ev.length;i++){
+    const g1=ev[i+1].t-ev[i].t,g2=ev[i+2].t-ev[i+1].t;
+    if(!(near(g1)&&near(g2)&&(near1(g1)||near1(g2))))continue;
+    let n=3;while(i+n<ev.length&&near(ev[i+n].t-ev[i+n-1].t))n++;
+    const run=ev.slice(i,i+n),tickD=run.slice(1).map(e=>e.d).sort((a,b)=>a-b)[Math.floor((n-1)/2)];
+    const prev=ev[i-1];let start,how;
+    const gap=prev?ev[i].t-prev.t:9;
+    /* The FTC overlay always changes at the buzzer (the auto icon appears), then ticks once a second.
+       So the start is the earliest change in the countdown chain: an off-grid change shortly before the
+       first tick if there is one, otherwise the first change of the run itself. Big switches mean high confidence. */
+    if(prev&&((gap>0.15&&gap<0.75)||(gap<=2.3&&prev.d>=1.5*tickD))){start=prev.t;how='switch, then ticks'}
+    else{start=ev[i].t;how=ev[i].d>=1.5*tickD?'switch, then ticks':'first change of the countdown'}
+    const conf=how.startsWith('switch')&&n>=5?'high':'medium';
+    return{start,how,conf,ticks:n,ev,thr,run}}
+  return{start:null,ev,thr}}
+window.labFindStart=findStart;
+
+/* ---------- auth / team ---------- */
+const FB=window.FIREBASE_CONFIG;const app=initializeApp(FB),auth=getAuth(app);
+let db;try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){db=initializeFirestore(app,{})}
+window.__lab={app,auth,db};
+let me=null,teamId=null,matches=[],curId=null;
+const mref=id=>doc(db,'teams',teamId,'matches',id);
+const gate=(t,m)=>{$('#gate').hidden=false;$('#app').hidden=true;$('#gate h2').textContent=t;$('#gateMsg').innerHTML=m||''};
+onAuthStateChanged(auth,async u=>{
+  if(!u){gate('Sign in first','Open the <a href="./">scouting tool</a>, sign in and join your team, then come back here.');return}
+  const t=LS.get('scout-team');if(!t){gate('Join your team first','Open the <a href="./">scouting tool</a> and join your team, then come back here.');return}
+  try{const md=await getDoc(doc(db,'teams',t,'members',u.uid));if(!md.exists())throw 0;me={uid:u.uid,name:md.data().name||'Scout'};teamId=t}
+  catch(e){gate('Not a member of team '+t,'Join the team in the <a href="./">scouting tool</a> first.');return}
+  $('#gate').hidden=true;$('#app').hidden=false;
+  onSnapshot(collection(db,'teams',teamId,'matches'),snap=>{matches=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.created||0)-(b.created||0));renderList();renderAcc();renderResult()});
+  drawBox()});
+
+/* ---------- player ---------- */
+function parseT(t){if(!t)return 0;if(/^\d+$/.test(t))return+t;const m=String(t).match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);return m?(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0):0}
+function parseYT(u){u=(u||'').trim();try{const x=new URL(u);let id=null;
+  if(x.hostname.includes('youtu.be'))id=x.pathname.slice(1).split('/')[0];else if(x.searchParams.get('v'))id=x.searchParams.get('v');
+  else{const m=x.pathname.match(/\/(embed|shorts|live|v)\/([\w-]{11})/);if(m)id=m[2]}
+  return id&&/^[\w-]{11}$/.test(id)?{id,start:parseT(x.searchParams.get('t')||x.searchParams.get('start'))}:null}catch(e){return null}}
+let yt=null,ytReady=false,pendingYT=null,mode=null;const vid=$('#vid');
+window.onYouTubeIframeAPIReady=()=>{ytReady=true;if(pendingYT){const p=pendingYT;pendingYT=null;loadYT(p)}};
+{const sc=document.createElement('script');sc.src='https://www.youtube.com/iframe_api';sc.async=true;document.head.append(sc)}
+const P={t(){return mode==='yt'?(yt?.getCurrentTime?.()||0):mode==='file'?vid.currentTime:0},
+  play(){mode==='yt'?yt?.playVideo?.():vid.play().catch(()=>{})},pause(){mode==='yt'?yt?.pauseVideo?.():vid.pause()},
+  playing(){return mode==='yt'?yt?.getPlayerState?.()===1:mode==='file'&&!vid.paused},
+  seek(s){s=Math.max(0,s);mode==='yt'?yt?.seekTo?.(s,true):vid.currentTime=s},rate(r){mode==='yt'?yt?.setPlaybackRate?.(r):vid.playbackRate=r}};
+function loadYT(id){mode='yt';vid.hidden=true;$('#empty').hidden=true;const f=document.querySelector('.vbox iframe');if(f)f.style.display='';
+  if(!ytReady){pendingYT=id;return}
+  if(yt?.cueVideoById){yt.cueVideoById({videoId:id});return}
+  yt=new YT.Player('yt',{videoId:id,playerVars:{rel:0,playsinline:1,controls:0,disablekb:1,iv_load_policy:3,origin:location.origin}})}
+const cur=()=>matches.find(m=>m.id===curId);
+function pick(id){curId=id;result=null;const m=cur();renderList();renderResult();drawChart(null);
+  if(!m)return;const p=parseYT(m.url);if(p&&!localFor[id]){loadYT(p.id);status('')}
+  else if(localFor[id]){useLocal(localFor[id])}
+  else{mode=null;$('#empty').hidden=false;$('#empty').textContent='This match has no YouTube link. Use a video file.'}}
+const localFor={};
+function useLocal(url){mode='file';const f=document.querySelector('.vbox iframe');if(f)f.style.display='none';yt?.pauseVideo?.();vid.src=url;vid.hidden=false;$('#empty').hidden=true}
+$('#localBtn').onclick=()=>$('#localFile').click();
+$('#localFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f||!curId)return;const u=URL.createObjectURL(f);localFor[curId]=u;useLocal(u);toast('Using '+f.name+' for this match')};
+$('#playBtn').onclick=()=>P.playing()?P.pause():P.play();
+$('#back5').onclick=()=>P.seek(P.t()-5);$('#fwd5').onclick=()=>P.seek(P.t()+5);
+setInterval(()=>{$('#vt').textContent=fmt(P.t());$('#playBtn').textContent=P.playing()?'Pause':'Play';if(!running)preview()},250);
+
+/* ---------- clock box ---------- */
+const layer=$('#boxLayer'),lctx=layer.getContext('2d');let drawing=false,drag=null;
+function drawBox(){const r=layer.getBoundingClientRect();layer.width=r.width;layer.height=r.height;lctx.clearRect(0,0,r.width,r.height);
+  const b=drag||box;lctx.strokeStyle='#14e0cb';lctx.lineWidth=2;lctx.setLineDash(drawing?[6,4]:[]);
+  lctx.strokeRect(b[0]*r.width,b[1]*r.height,(b[2]-b[0])*r.width,(b[3]-b[1])*r.height)}
+new ResizeObserver(drawBox).observe(layer);
+$('#drawBtn').onclick=()=>{drawing=!drawing;layer.classList.toggle('draw',drawing);$('#drawBtn').textContent=drawing?'Drag on the video…':'Draw box';drawBox()};
+$('#resetBox').onclick=()=>{box=[...DEFAULT_BOX];LS.set('lab-box',JSON.stringify(box));drawBox();toast('Default box restored')};
+const rel=e=>{const r=layer.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
+layer.addEventListener('pointerdown',e=>{if(!drawing)return;const p=rel(e);drag=[p[0],p[1],p[0],p[1]];layer.setPointerCapture(e.pointerId)});
+layer.addEventListener('pointermove',e=>{if(!drag)return;const p=rel(e);drag[2]=p[0];drag[3]=p[1];drawBox()});
+layer.addEventListener('pointerup',()=>{if(!drag)return;const b=[Math.min(drag[0],drag[2]),Math.min(drag[1],drag[3]),Math.max(drag[0],drag[2]),Math.max(drag[1],drag[3])];drag=null;
+  if(b[2]-b[0]>0.02&&b[3]-b[1]>0.02){box=b;LS.set('lab-box',JSON.stringify(box));toast('Clock box saved')}drawing=false;layer.classList.remove('draw');$('#drawBtn').textContent='Draw box';drawBox()});
+
+/* ---------- frame source: local file directly, YouTube through tab capture ---------- */
+const FORCE_CAPTURE=new URLSearchParams(location.search).has('forceCapture'); /* test switch: read files through tab capture too */
+let capStream=null;const capV=document.createElement('video');capV.muted=true;capV.playsInline=true;
+const work=document.createElement('canvas');work.width=96;work.height=48;const wctx=work.getContext('2d',{willReadFrequently:true});
+const cropC=$('#crop'),cctx=cropC.getContext('2d');
+async function ensureCapture(){
+  if(capStream&&capStream.getVideoTracks()[0]?.readyState==='live')return true;
+  if(!navigator.mediaDevices?.getDisplayMedia){status('This browser can’t share a tab. Use Chrome or Edge on a computer, or use a video file.');return false}
+  try{capStream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser',frameRate:30},audio:false,preferCurrentTab:true,selfBrowserSurface:'include',surfaceSwitching:'exclude'});
+    capV.srcObject=capStream;await capV.play();capStream.getVideoTracks()[0].addEventListener('ended',()=>{capStream=null});return true}
+  catch(e){status('Tab sharing was cancelled. Detection needs it for YouTube videos (or use a video file).');return false}}
+function videoRectIn(source){ /* where the match video sits, in source pixels */
+  if(mode==='file'&&!FORCE_CAPTURE){const W=vid.videoWidth,H=vid.videoHeight;return{x:0,y:0,w:W,h:H,src:vid}}
+  const el=mode==='file'?vid:(document.querySelector('.vbox iframe')||$('#vbox')),r=el.getBoundingClientRect(),sx=capV.videoWidth/innerWidth,sy=capV.videoHeight/innerHeight;
+  return{x:r.left*sx,y:r.top*sy,w:r.width*sx,h:r.height*sy,src:capV}}
+function grab(){const R=videoRectIn();if(!R.w||!R.h||!R.src.videoWidth)return null;
+  const x=R.x+box[0]*R.w,y=R.y+box[1]*R.h,w=(box[2]-box[0])*R.w,h=(box[3]-box[1])*R.h;
+  wctx.drawImage(R.src,x,y,w,h,0,0,96,48);cctx.drawImage(R.src,x,y,w,h,0,0,cropC.width,cropC.height);
+  const d=wctx.getImageData(0,0,96,48).data,g=new Uint8Array(96*48);for(let i=0;i<g.length;i++)g[i]=(d[i*4]+d[i*4+1]+d[i*4+2])/3;return g}
+function preview(){if(mode==='file'&&vid.videoWidth&&!FORCE_CAPTURE)try{grab()}catch(e){}else if(mode==='yt'&&capStream)try{grab()}catch(e){}}
+const diff=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);return s/a.length};
+
+/* ---------- running a detection ---------- */
+let running=false,stopReq=false,result=null;
+function windowFor(m){const p=parseYT(m.url);
+  if(m.start!=null&&!m.startAuto)return{from:m.start-15,to:m.start+25,why:'around the scout’s start'};
+  if(m.start!=null&&m.startAuto)return{from:m.start-5,to:m.start+40,why:'after the stream estimate (streams run late)'};
+  const s=p?.start||0;return{from:Math.max(0,s-5),to:s+75,why:'from the beginning of the video'}}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitReady(){for(let i=0;i<80;i++){if(mode==='file'?vid.readyState>=2:(yt?.getPlayerState&&yt.getDuration?.()>0))return true;await sleep(150)}return false}
+async function detect(m){
+  if(!m){toast('Pick a match first');return null}
+  if((mode==='yt'||FORCE_CAPTURE)&&!(await ensureCapture()))return null;
+  if(!(await waitReady())){status('The video didn’t load.');return null}
+  const W=windowFor(m);status(`Reading ${fmt(W.from)}–${fmt(W.to)} ${W.why}…`);
+  P.seek(W.from);P.rate(2);await sleep(700);P.play();
+  const S=[];let prev=null,found=null,last=-1;const t0=performance.now(),maxMs=(W.to-W.from)/2*1000+20000;
+  while(!stopReq){await sleep(40);const t=P.t();if(t>=W.to)break;if(performance.now()-t0>maxMs){status('Timed out waiting for the video.');break}
+    if(!P.playing()){if(t>=W.to-0.5)break;P.play();continue}
+    if(t<=last)continue;last=t;const g=grab();if(!g)continue;
+    if(prev)S.push({t,d:diff(g,prev)});prev=g;
+    if(S.length%10===0){const r=findStart(S);if(r?.start!=null&&r.ticks>=5){found=r;break}}}
+  P.pause();P.rate(1);
+  const r=found||findStart(S);drawChart(S,r);
+  if(!r||r.start==null){status(stopReq?'Stopped.':'No countdown found in that stretch. Check that the box covers the clock.');return{fail:true}}
+  const sd={t:+r.start.toFixed(2),conf:r.conf,how:r.how,ticks:r.ticks,box,method:mode==='yt'||FORCE_CAPTURE?'tab-capture':'file',at:Date.now(),by:me.name};
+  m.startDetect=sd;updateDoc(mref(m.id),{startDetect:sd}).catch(e=>toast('Could not save: '+e.code));
+  status(`Found it: ${r.ticks} countdown ticks.`);return sd}
+$('#detectBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);result=await detect(cur());setBusy(false);running=false;renderResult();renderList();renderAcc()};
+$('#batchBtn').onclick=async()=>{if(running)return;const list=filtered().filter(m=>parseYT(m.url)||localFor[m.id]);if(!list.length){toast('No matches with a video in this list');return}
+  running=true;stopReq=false;setBusy(true);let ok=0,n=0;
+  for(const m of list){if(stopReq)break;n++;pick(m.id);await sleep(1200);status(`Match ${n} of ${list.length}: ${m.label}`);const r=await detect(m);if(r&&!r.fail)ok++}
+  setBusy(false);running=false;status(`Done: start found in ${ok} of ${n} matches.`);renderList();renderAcc();renderResult()};
+$('#stopBtn').onclick=()=>{stopReq=true};
+function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect}
+
+/* ---------- result + apply ---------- */
+function renderResult(){const m=cur(),sd=m?.startDetect;
+  $('#resT').textContent=sd?fmt(sd.t):'–';
+  $('#resConf').innerHTML=sd?`Confidence: <b>${esc(sd.conf)}</b> · ${esc(sd.how)} · ${sd.ticks} ticks <span class="muted">(${esc(sd.by||'')})</span>`:'No detection for this match yet.';
+  let cmp='';if(sd&&m.start!=null){const d=sd.t-m.start;cmp=m.startAuto?`Stream estimate was ${fmt(m.start)}: the detection is ${d>=0?'+':''}${d.toFixed(1)} s from it.`:`A scout marked ${fmt(m.start)}${m.startByName?' ('+esc(m.startByName)+')':''}: difference ${d>=0?'+':''}${d.toFixed(2)} s.`}
+  $('#resCmp').innerHTML=cmp;$('#seekRes').disabled=!sd;$('#applyBtn').disabled=!sd||running}
+$('#seekRes').onclick=()=>{const sd=cur()?.startDetect;if(sd){P.seek(sd.t-3);P.rate(1);P.play()}};
+$('#applyBtn').onclick=()=>{const m=cur(),sd=m?.startDetect;if(!sd)return;
+  if(m.start!=null&&!m.startAuto&&Math.abs(m.start-sd.t)>0.05&&!confirm(`${m.startByName||'A scout'} marked this match's start at ${fmt(m.start)}. Replace it with the detected ${fmt(sd.t)} for everyone?`))return;
+  const b=writeBatch(db),d=m.start!=null&&m.startAuto?sd.t-m.start:0,vidId=parseYT(m.url)?.id;
+  b.update(mref(m.id),{start:sd.t,startAuto:false,startBy:me.uid,startByName:me.name+' (lab)'});
+  let n=0;if(d&&vidId)for(const x of matches)if(x.id!==m.id&&x.startAuto&&x.start!=null&&parseYT(x.url)?.id===vidId){b.update(mref(x.id),{start:+(x.start+d).toFixed(2)});n++}
+  b.commit().then(()=>toast(n?`Start set. ${n} other match${n>1?'es':''} from this stream shifted by ${d>0?'+':''}${d.toFixed(1)} s.`:'Start set for this match.',4000)).catch(e=>toast('Could not save: '+e.code))};
+
+/* ---------- lists ---------- */
+function filtered(){const f=$('#filter').value;return matches.filter(m=>f==='all'||(f==='none'&&m.start==null)||(f==='est'&&m.startAuto)||(f==='human'&&m.start!=null&&!m.startAuto))}
+$('#filter').addEventListener('change',renderList);
+function renderList(){const L=filtered();
+  $('#mlist').innerHTML=L.length?L.slice().reverse().map(m=>{const tags=[m.start!=null&&!m.startAuto?'<span class="tag hum">scout start</span>':m.startAuto?'<span class="tag">estimate</span>':'',m.startDetect?'<span class="tag det">detected</span>':''].join(' ');
+    return`<li data-id="${esc(m.id)}" class="${m.id===curId?'on':''}"><span class="l">${esc(m.label)}</span><span class="s">${esc(m.event||'')}${parseYT(m.url)?'':' · no link'}</span><span>${tags}</span></li>`}).join(''):'<li class="muted">No matches in this list.</li>'}
+$('#mlist').addEventListener('click',e=>{const li=e.target.closest('li[data-id]');if(li&&!running)pick(li.dataset.id)});
+function renderAcc(){const rows=matches.filter(m=>m.startDetect&&m.start!=null&&!m.startAuto&&!(m.startByName||'').endsWith('(lab)'));
+  $('#accBody').innerHTML=rows.length?rows.map(m=>{const d=m.startDetect.t-m.start;return`<tr><td>${esc(m.label)}</td><td>${esc(m.event||'')}</td><td class="num">${fmt(m.start)}</td><td class="num">${fmt(m.startDetect.t)}</td><td class="num">${d>=0?'+':''}${d.toFixed(2)} s</td></tr>`}).join(''):'<tr><td colspan="5" class="muted">No matches have both a scout-marked start and a detection yet.</td></tr>';
+  if(rows.length){const a=rows.map(m=>Math.abs(m.startDetect.t-m.start)),mean=a.reduce((x,y)=>x+y,0)/a.length,worst=Math.max(...a);$('#accSum').textContent=`· ${rows.length} matches, average ${mean.toFixed(2)} s apart, worst ${worst.toFixed(2)} s`}else $('#accSum').textContent=''}
+
+/* ---------- signal chart ---------- */
+const sig=$('#sig');let lastChart=null;
+function drawChart(S,r){lastChart=S?{S,r}:null;const W=sig.clientWidth,H=sig.clientHeight;
+  if(!S||!S.length){sig.innerHTML='';$('#chartNote').textContent='Run a detection to see it';return}
+  const t0=S[0].t,t1=S[S.length-1].t,mx=Math.max(1,...S.map(s=>s.d)),X=t=>(t-t0)/(t1-t0||1)*(W-10)+5,Y=d=>H-18-(d/mx)*(H-28);
+  let h=S.map(s=>`<line x1="${X(s.t).toFixed(1)}" x2="${X(s.t).toFixed(1)}" y1="${H-18}" y2="${Y(s.d).toFixed(1)}" stroke="var(--mute)" stroke-width="1.5" opacity=".55"/>`).join('');
+  if(r?.thr)h+=`<line x1="0" x2="${W}" y1="${Y(r.thr).toFixed(1)}" y2="${Y(r.thr).toFixed(1)}" stroke="var(--mute)" stroke-dasharray="3 4"/>`;
+  if(r?.run)h+=r.run.map(e=>`<circle cx="${X(e.t).toFixed(1)}" cy="${(H-10)}" r="4" fill="var(--lab)"/>`).join('');
+  if(r?.start!=null)h+=`<line x1="${X(r.start).toFixed(1)}" x2="${X(r.start).toFixed(1)}" y1="4" y2="${H-18}" stroke="var(--pollen)" stroke-width="3"/><text x="${Math.min(W-60,X(r.start)+5).toFixed(1)}" y="14" font-size="12" fill="currentColor">start ${fmt(r.start)}</text>`;
+  h+=`<text x="4" y="${H-2}" font-size="11" fill="var(--mute)">${fmt(t0)}</text><text x="${W-4}" y="${H-2}" font-size="11" fill="var(--mute)" text-anchor="end">${fmt(t1)}</text>`;
+  sig.innerHTML=h;$('#chartNote').textContent=r?.start!=null?`${r.ticks} ticks · ${r.how}`:'no countdown found'}
+new ResizeObserver(()=>{if(lastChart)drawChart(lastChart.S,lastChart.r)}).observe(sig);
+</script>
+</body>
+</html>
