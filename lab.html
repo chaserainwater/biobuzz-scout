@@ -120,6 +120,8 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
 .tag.det{background:color-mix(in srgb,var(--lab) 20%,transparent);color:var(--lab)}
 .tag.hum{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
 #crop{width:100%;height:auto;image-rendering:pixelated;background:#000;border-radius:6px;margin-top:8px}
+.refrow{display:flex;gap:10px;align-items:center;margin-top:10px}.refrow canvas{width:96px;height:48px;image-rendering:pixelated;background:#000;border-radius:4px;flex:none}.refrow .muted{font-size:12.5px;line-height:1.35}
+#refOffer{margin-top:8px}#refOffer canvas{width:96px;height:48px;image-rendering:pixelated;background:#000;border-radius:4px;vertical-align:middle;margin-right:8px}
 .big{font:700 34px/1 "Barlow Condensed",sans-serif}
 .res{display:grid;gap:6px}
 .stat{font-size:14px}
@@ -139,6 +141,8 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
     <p class="muted" style="margin:0 0 6px">The box must cover the match clock in the overlay. The default fits the standard FTC overlay; drag on the video to draw a new one. Each stream remembers its own box.</p>
     <div class="row"><button id="drawBtn">Draw box</button><button id="resetBox">Default box</button></div>
     <canvas id="crop" width="192" height="96" aria-label="What the box sees"></canvas>
+    <div class="refrow"><canvas id="refC" width="96" height="48" aria-label="2:30 picture"></canvas><div><b>2:30 picture</b> <span class="muted" id="refNote"></span></div></div>
+    <div class="row" style="margin-top:6px"><button id="refSet">Use current frame</button><button id="refClear">Clear</button></div>
   </div>
   <div class="card">
     <h2><b>3</b>Detect</h2>
@@ -152,6 +156,7 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
     <div class="stat" id="resConf"></div>
     <div class="stat" id="resCmp"></div>
     <div class="row"><button id="seekRes" disabled>Watch it</button><button class="acc" id="applyBtn" disabled>Use as match start</button></div>
+    <div id="refOffer" hidden><canvas id="offerC" width="96" height="48"></canvas><button id="offerBtn">Save as this stream’s 2:30 picture</button><div class="muted" style="font-size:12.5px;margin-top:4px">This is the box just before the detected start. If it shows the clock at 2:30, save it so later detections on this stream ignore anything in the box before the clock appears.</div></div>
   </div>
 </aside>
 </main>
@@ -172,7 +177,23 @@ const DEFAULT_BOX=[0.427,0.839,0.528,0.927]; /* FTC Live audience overlay clock,
    ('lab-box:<videoId>'), with the last box drawn ('lab-box') used for a stream not seen before. */
 const readBox=k=>{try{const b=JSON.parse(LS.get(k));return Array.isArray(b)&&b.length===4?b:null}catch(e){return null}};
 let box=readBox('lab-box')||DEFAULT_BOX,boxVid=null;
-const saveBox=()=>{LS.set('lab-box',JSON.stringify(box));if(boxVid)LS.set('lab-box:'+boxVid,JSON.stringify(box))};
+const saveBox=()=>{LS.set('lab-box',JSON.stringify(box));if(boxVid)LS.set('lab-box:'+boxVid,JSON.stringify(box));
+  if(ref){setRef(null);toast('Box changed, so the 2:30 picture was cleared. Set it again.',4000)}};
+/* The 2:30 picture: what the box shows while the clock sits at 2:30 before the match. With one
+   saved for a stream, detection ignores the box until it matches, so whatever is in the box before
+   the scorekeeper puts the timer up can't be mistaken for the start. */
+let ref=null;const REF_KEY=()=>'lab-ref:'+(boxVid||'novideo'),REF_MATCH=0.8;
+const toB64=g=>{let s='';for(let i=0;i<g.length;i++)s+=String.fromCharCode(g[i]);return btoa(s)};
+const fromB64=b=>{const s=atob(b),g=new Uint8Array(s.length);for(let i=0;i<s.length;i++)g[i]=s.charCodeAt(i);return g};
+function loadRef(){try{const b=LS.get(REF_KEY());ref=b?fromB64(b):null;if(ref&&ref.length!==96*48)ref=null}catch(e){ref=null}renderRef()}
+function setRef(g){ref=g;try{g?LS.set(REF_KEY(),toB64(g)):localStorage.removeItem(REF_KEY())}catch(e){}renderRef()}
+function paintGray(c,g){const x=c.getContext('2d');if(!g){x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);return}const im=x.createImageData(96,48);for(let i=0;i<g.length;i++){im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=g[i];im.data[i*4+3]=255}x.putImageData(im,0,0)}
+function renderRef(){const c=document.getElementById('refC');if(!c)return;paintGray(c,ref);
+  document.getElementById('refNote').textContent=ref?'saved for this stream. Detection waits until the box shows it.':'not set for this stream. Pause on a frame where the clock reads 2:30 and press Use current frame, so detection ignores anything in the box before the clock appears.'}
+/* similarity of two box pictures, -1..1 (zero-mean normalized correlation); a blank box scores 0 */
+function likeness(a,b){const n=a.length;let ma=0,mb=0;for(let i=0;i<n;i++){ma+=a[i];mb+=b[i]}ma/=n;mb/=n;
+  let sab=0,saa=0,sbb=0;for(let i=0;i<n;i++){const x=a[i]-ma,y=b[i]-mb;sab+=x*y;saa+=x*x;sbb+=y*y}
+  return saa<n*4||sbb<n*4?0:sab/Math.sqrt(saa*sbb)}
 
 /* ---------- detector (pure) ----------
    samples: [{t: video seconds, d: mean pixel change in the clock box vs the previous sample}]
@@ -251,7 +272,7 @@ function loadYT(id){mode='yt';vid.hidden=true;$('#empty').hidden=true;const f=do
   yt=new YT.Player('yt',{videoId:id,playerVars:{rel:0,playsinline:1,controls:0,disablekb:1,iv_load_policy:3,origin:location.origin}})}
 const cur=()=>matches.find(m=>m.id===curId);
 function pick(id){curId=id;result=null;const m=cur();renderList();renderResult();drawChart(null);
-  if(!m)return;const p=parseYT(m.url);boxVid=p?.id||null;{const b=boxVid&&readBox('lab-box:'+boxVid);if(b)box=b;drawBox()}if(p&&!localFor[id]){loadYT(p.id);status('')}
+  if(!m)return;const p=parseYT(m.url);boxVid=p?.id||null;{const b=boxVid&&readBox('lab-box:'+boxVid);if(b)box=b;drawBox();loadRef();$('#refOffer').hidden=true}if(p&&!localFor[id]){loadYT(p.id);status('')}
   else if(localFor[id]){useLocal(localFor[id])}
   else{mode=null;$('#empty').hidden=false;$('#empty').textContent='This match has no YouTube link. Use a video file.'}}
 const localFor={};
@@ -270,6 +291,12 @@ function drawBox(){const r=layer.getBoundingClientRect();layer.width=r.width;lay
 new ResizeObserver(drawBox).observe(layer);
 $('#drawBtn').onclick=()=>{drawing=!drawing;layer.classList.toggle('draw',drawing);$('#drawBtn').textContent=drawing?'Drag on the video…':'Draw box';drawBox()};
 $('#resetBox').onclick=()=>{box=[...DEFAULT_BOX];saveBox();drawBox();toast('Default box restored')};
+$('#refSet').onclick=async()=>{if(!mode){toast('Pick a match with a video first');return}
+  if((mode==='yt'||FORCE_CAPTURE)&&!(await ensureCapture()))return;
+  const g=grab();if(!g){toast('Could not read the video yet');return}
+  setRef(g);toast('2:30 picture saved for this stream')};
+$('#refClear').onclick=()=>{setRef(null);toast('2:30 picture cleared')};
+$('#offerBtn').onclick=()=>{if(offerG){setRef(offerG);$('#refOffer').hidden=true;toast('2:30 picture saved for this stream')}};
 const rel=e=>{const r=layer.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
 layer.addEventListener('pointerdown',e=>{if(!drawing)return;const p=rel(e);drag=[p[0],p[1],p[0],p[1]];layer.setPointerCapture(e.pointerId)});
 layer.addEventListener('pointermove',e=>{if(!drag)return;const p=rel(e);drag[2]=p[0];drag[3]=p[1];drawBox()});
@@ -312,18 +339,28 @@ async function detect(m){
   if(!(await waitReady())){status('The video didn’t load.');return null}
   const W=windowFor(m);status(`Reading ${fmt(W.from)}–${fmt(W.to)} ${W.why}…`);
   P.seek(W.from);P.rate(2);await sleep(700);P.play();
-  const S=[];let prev=null,found=null,last=-1;const t0=performance.now(),maxMs=(W.to-W.from)/2*1000+20000;
+  const S=[];let prev=null,found=null,last=-1,armedAt=ref?null:W.from,streak=0;const frames=[];const t0=performance.now(),maxMs=(W.to-W.from)/2*1000+20000;
   while(!stopReq){await sleep(40);const t=P.t();if(t>=W.to)break;if(performance.now()-t0>maxMs){status('Timed out waiting for the video.');break}
     if(!P.playing()){if(t>=W.to-0.5)break;P.play();continue}
     if(t<=last)continue;last=t;const g=grab();if(!g)continue;
+    if(armedAt==null){ /* waiting for the clock to show 2:30 */
+      streak=likeness(g,ref)>=REF_MATCH?streak+1:0;
+      if(streak<3)continue;armedAt=t;status(`Clock at 2:30 seen at ${fmt(t)}. Watching for the start…`)}
+    frames.push({t,g});if(frames.length>400)frames.shift();
     if(prev)S.push({t,d:diff(g,prev)});prev=g;
     if(S.length%10===0){const r=findStart(S);if(r?.start!=null&&r.ticks>=6){found=r;break}}}
   P.pause();P.rate(1);
   const r=found||findStart(S);drawChart(S,r);
+  if(ref&&armedAt==null){status(stopReq?'Stopped.':`The box never showed the 2:30 clock between ${fmt(W.from)} and ${fmt(W.to)}. Check the box, or set the 2:30 picture again.`);return{fail:true}}
   if(!r||r.start==null){status(stopReq?'Stopped.':'No countdown found in that stretch. Check that the box covers the clock.');return{fail:true}}
   const sd={t:+r.start.toFixed(2),conf:r.conf,how:r.how,ticks:r.ticks,box,method:mode==='yt'||FORCE_CAPTURE?'tab-capture':'file',at:Date.now(),by:me.name};
   m.startDetect=sd;updateDoc(mref(m.id),{startDetect:sd}).catch(e=>toast('Could not save: '+e.code));
-  status(`Found it: ${r.ticks} countdown ticks.`);return sd}
+  status(`Found it: ${r.ticks} countdown ticks.${ref?' (Waited for the 2:30 clock, seen at '+fmt(armedAt)+'.)':''}`);
+  /* no 2:30 picture yet: offer the frame from just before the start */
+  const before=[...frames].reverse().find(f=>f.t<=r.start-0.3);
+  if(!ref&&before){offerG=before.g;paintGray($('#offerC'),offerG);$('#refOffer').hidden=false}
+  return sd}
+let offerG=null;
 $('#detectBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);result=await detect(cur());setBusy(false);running=false;renderResult();renderList();renderAcc()};
 $('#batchBtn').onclick=async()=>{if(running)return;const list=filtered().filter(m=>parseYT(m.url)||localFor[m.id]);if(!list.length){toast('No matches with a video in this list');return}
   running=true;stopReq=false;setBusy(true);let ok=0,n=0;
