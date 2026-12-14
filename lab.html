@@ -124,6 +124,7 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
 .teams{margin-top:12px;border-top:1px solid var(--line,#ddd);padding-top:10px}.teams .th{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
 .teams .tline{font-size:13.5px;line-height:1.5}.teams .ok{color:#0a7d4f;font-weight:700}.teams .warn{color:#b26a00;font-weight:700}.teams .bad{color:#c0262d;font-weight:700}
 .teams .al{font-weight:700}.teams .al.r{color:#c0262d}.teams .al.b{color:#1f5fbf}.teams code{font-size:12.5px}
+.teams .pics figure{display:inline-block;margin:0 6px 6px 0;vertical-align:top}.teams .pics img{height:28px;border:1px solid #ccc;border-radius:3px;display:block}.teams .pics figcaption{font-size:11px;color:#666}
 .tag.tok{background:#d7f3e6;color:#0a7d4f}.tag.tbad{background:#fde2e1;color:#c0262d}
 #refOffer{margin-top:8px}#refOffer canvas{width:96px;height:48px;image-rendering:pixelated;background:#000;border-radius:4px;vertical-align:middle;margin-right:8px}
 .big{font:700 34px/1 "Barlow Condensed",sans-serif}
@@ -406,10 +407,19 @@ function regionPic(fr,h,inset){const R=videoRectIn();if(!R.w||!R.h||!R.src.video
 function sideColour(fr){const R=videoRectIn();if(!R.w||!R.src.videoWidth)return null;const c=document.createElement('canvas');c.width=8;c.height=8;const x=c.getContext('2d',{willReadFrequently:true});
   x.drawImage(R.src,R.x+fr[0]*R.w,R.y+fr[1]*R.h,(fr[2]-fr[0])*R.w,(fr[3]-fr[1])*R.h,0,0,8,8);const d=x.getImageData(0,0,8,8).data;let r=0,b=0;for(let i=0;i<d.length;i+=4){r+=d[i];b+=d[i+2]}
   return r>b*1.35?'red':b>r*1.35?'blue':null}
-async function readOverlay(){const o=await ocrReady();const out={cells:{},label:'',L:sideColour(OV.side.L),R:sideColour(OV.side.R)};
-  for(const [k,fr] of Object.entries(OV.cells)){const c=regionPic(fr,80,true);if(!c)return null;const {data}=await o.dig.recognize(c);out.cells[k]={n:(data.text||'').replace(/\D/g,''),conf:Math.round(data.confidence||0)}}
-  const lc=regionPic(OV.label,60,false);if(lc){const {data}=await o.txt.recognize(lc);out.label=(data.text||'').replace(/\s+/g,' ').trim()}
+async function readOverlay(){const o=await ocrReady();const out={cells:{},label:'',pics:{},L:sideColour(OV.side.L),R:sideColour(OV.side.R)};
+  for(const [k,fr] of Object.entries(OV.cells)){const c=regionPic(fr,80,true);if(!c)return null;out.pics[k]=c;const {data}=await o.dig.recognize(c);out.cells[k]={n:(data.text||'').replace(/\D/g,''),conf:Math.round(data.confidence||0)}}
+  const lc=regionPic(OV.label,60,false);if(lc){out.pics.label=lc;const {data}=await o.txt.recognize(lc);const t=(data.text||'').replace(/\s+/g,' ').trim();out.label=parseLabel(t)?t:''}
   return out}
+/* combine several reads of the overlay: per cell keep the most confident reading; keep any label that parsed */
+function mergeReads(a,b){if(!a)return b;if(!b)return a;const m={cells:{},pics:{},label:a.label||b.label,L:a.L||b.L,R:a.R||b.R};
+  for(const k of Object.keys(OV.cells)){const x=a.cells[k],y=b.cells[k],useB=(y?.n&&y.conf>(x?.n?x.conf:-1));m.cells[k]=useB?y:x;m.pics[k]=useB?b.pics[k]:a.pics[k]}
+  m.pics.label=a.label?a.pics.label:b.pics.label||a.pics.label;return m}
+/* jump to a time and wait until the video is really showing it (YouTube shows a black or buffering frame for a moment after a jump) */
+async function showFrameAt(t){P.rate(1);P.seek(t);P.play();const t0=performance.now();
+  while(performance.now()-t0<9000){await sleep(150);const now=P.t();if(P.playing()&&now>=t+0.4&&now<t+6)break}
+  await sleep(mode==='yt'||FORCE_CAPTURE?250:60)}
+let lastPics=null;
 const oneOff=(a,b)=>a.length===b.length&&a.length>=4&&[...a].filter((ch,i)=>ch!==b[i]).length===1;
 function parseLabel(t){const m=(t||'').match(/(ualif\w*|quals?|semi\W?final|final|playoff|match)\D{0,3}(\d+)/i);if(!m)return null;const k=m[1].toLowerCase();
   return{kind:/ualif|qual/.test(k)?'Q':/semi/.test(k)?'SF':/final/.test(k)?'F':'M',n:+m[2]}}
@@ -438,10 +448,14 @@ async function checkTeams(m,startT,quiet){
   if((mode==='yt'||FORCE_CAPTURE)&&!(await ensureCapture()))return null;
   try{await ocrReady()}catch(e){$('#teamsOut').textContent='Couldn’t load the text reader (needs internet).';return null}
   let best=null;
-  for(const off of [5,35,95]){if(stopReq)break;P.pause();P.rate(1);P.seek(base+off);await sleep(mode==='yt'||FORCE_CAPTURE?1400:700);
-    const ov=await readOverlay();if(!ov)continue;const j=judgeTeams(m,ov);j.t=+(base+off).toFixed(1);
-    if(!best||RANK[j.status]>RANK[best.status])best=j;if(best.status==='match')break}
+  let bestOv=null;
+  for(const off of [5,35,95]){if(stopReq)break;await showFrameAt(base+off);
+    let ov=await readOverlay();if(!ov)continue;await sleep(500);ov=mergeReads(ov,await readOverlay());
+    const j=judgeTeams(m,ov);j.t=+(base+off).toFixed(1);
+    if(!best||RANK[j.status]>RANK[best.status]){best=j;bestOv=ov}if(best.status==='match'&&best.label)break}
+  P.pause();
   if(!best){$('#teamsOut').textContent='Couldn’t read the video.';return null}
+  lastPics={id:m.id,pics:bestOv.pics,cells:bestOv.cells};
   const tc={status:best.status,label:best.label||'',labelOk:best.labelOk,red:best.shownRed,blue:best.shownBlue,left:best.left,right:best.right,redSide:best.redSide,extra:best.extra,t:best.t,at:Date.now(),by:me.name};
   m.teamCheck=tc;updateDoc(mref(m.id),{teamCheck:tc}).catch(e=>toast('Could not save: '+e.code));renderTeams();renderList();return tc}
 function renderTeams(){const m=cur(),tc=m?.teamCheck,out=$('#teamsOut');$('#teamsBtn').disabled=running||!m||(m.startDetect?.t??m.start)==null;
@@ -451,8 +465,11 @@ function renderTeams(){const m=cur(),tc=m?.teamCheck,out=$('#teamsOut');$('#team
   const head={match:'<span class="ok">✓ Teams match this match</span>',likely:'<span class="ok">✓ Teams match</span> <span class="muted">(one digit read unclearly)</span>',
     sides:'<span class="warn">Same teams, but Red and Blue are swapped</span> compared with this match in the tool',partial:'<span class="warn">Only some team numbers could be read</span>; the ones read fit this match',
     mismatch:'<span class="bad">These aren’t this match’s teams.</span> The start may belong to a different match, or the teams in the tool are wrong.',unread:'<span class="warn">Couldn’t read the team numbers</span>: this stream’s overlay may be laid out differently.'}[tc.status];
-  const lab=tc.label?`<div class="tline">Overlay label: <code>${esc(tc.label)}</code> ${tc.labelOk===true?'<span class="ok">✓</span>':tc.labelOk===false?`<span class="bad">≠ ${esc(m.label)}</span>`:''}</div>`:'';
-  out.innerHTML=`<div class="tline">${head}</div><div class="tline">Overlay: ${shown}</div><div class="tline muted">In the tool: ${list}</div>${lab}<div class="tline muted">Read at ${fmt(tc.t)} by ${esc(tc.by||'')}</div>`}
+  const lab=tc.label?`<div class="tline">Overlay label: <code>${esc(tc.label)}</code> ${tc.labelOk===true?'<span class="ok">✓</span>':tc.labelOk===false?`<span class="bad">≠ ${esc(m.label)}</span>`:''}</div>`:'<div class="tline">Overlay label: <span class="warn">couldn’t read it</span></div>';
+  out.innerHTML=`<div class="tline">${head}</div><div class="tline">Overlay: ${shown}</div><div class="tline muted">In the tool: ${list}</div>${lab}<div class="tline muted">Read at ${fmt(tc.t)} by ${esc(tc.by||'')}</div><div class="pics" id="teamPics"></div>`;
+  const box=$('#teamPics');if(box&&lastPics&&lastPics.id===m.id){box.innerHTML='<div class="muted" style="font-size:12px;margin:6px 0 3px">What the lab read:</div>';
+    for(const k of ['L1','L2','R1','R2','label']){const c=lastPics.pics[k];if(!c)continue;const f=document.createElement('figure');const im=new Image();im.src=c.toDataURL();f.append(im);
+      const cap=document.createElement('figcaption');cap.textContent=k==='label'?(tc.label||'–'):`${lastPics.cells[k]?.n||'–'} (${lastPics.cells[k]?.conf??0}%)`;f.append(cap);box.append(f)}}}
 $('#teamsBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);$('#teamsOut').textContent='Reading the overlay…';
   try{await checkTeams(cur(),null,false)}finally{setBusy(false);running=false;renderTeams()}};
 
