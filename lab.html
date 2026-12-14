@@ -136,7 +136,7 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
   </div>
   <div class="card">
     <h2><b>2</b>Clock box</h2>
-    <p class="muted" style="margin:0 0 6px">The box must cover the match clock in the overlay. The default fits the standard FTC overlay; drag on the video to draw a new one.</p>
+    <p class="muted" style="margin:0 0 6px">The box must cover the match clock in the overlay. The default fits the standard FTC overlay; drag on the video to draw a new one. Each stream remembers its own box.</p>
     <div class="row"><button id="drawBtn">Draw box</button><button id="resetBox">Default box</button></div>
     <canvas id="crop" width="192" height="96" aria-label="What the box sees"></canvas>
   </div>
@@ -168,7 +168,11 @@ const fmt=s=>{s=Math.max(0,s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/
 let tt;const toast=(t,ms=3000)=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),ms)};
 const status=t=>{$('#status').textContent=t};
 const DEFAULT_BOX=[0.427,0.839,0.528,0.927]; /* FTC Live audience overlay clock, as fractions of the video */
-let box=(()=>{try{const b=JSON.parse(LS.get('lab-box'));return Array.isArray(b)&&b.length===4?b:DEFAULT_BOX}catch(e){return DEFAULT_BOX}})();
+/* Each stream's overlay can put the clock in a different place, so the box is remembered per video
+   ('lab-box:<videoId>'), with the last box drawn ('lab-box') used for a stream not seen before. */
+const readBox=k=>{try{const b=JSON.parse(LS.get(k));return Array.isArray(b)&&b.length===4?b:null}catch(e){return null}};
+let box=readBox('lab-box')||DEFAULT_BOX,boxVid=null;
+const saveBox=()=>{LS.set('lab-box',JSON.stringify(box));if(boxVid)LS.set('lab-box:'+boxVid,JSON.stringify(box))};
 
 /* ---------- detector (pure) ----------
    samples: [{t: video seconds, d: mean pixel change in the clock box vs the previous sample}]
@@ -176,24 +180,39 @@ let box=(()=>{try{const b=JSON.parse(LS.get('lab-box'));return Array.isArray(b)&
    The start is the earliest change in that countdown chain: the overlay switches to the auto display at
    the buzzer (Bentonville Bash Q3, Q7, Q10: 0.25–1.0 s before the first tick). */
 function findStart(S){
+  /* The real countdown runs through the whole auto period, so a true run of ticks is long.
+     - Changes that fall off the one-second beat (a flicker, a referee walking past) are skipped
+       instead of breaking the run.
+     - Faint changes at the front of a run (video-compression noise) are dropped.
+     - Short runs (an intro card animating away) are passed over: the first run of MIN_RUN+
+       ticks wins; failing that, the longest short run is offered with low confidence. */
   if(S.length<8)return null;
+  const MIN_RUN=6;
   const ds=S.map(s=>s.d).sort((a,b)=>a-b),noise=ds[Math.floor(ds.length*0.5)]||0,thr=Math.max(0.8,noise*2.5);
   const ev=[];for(const s of S){if(s.d<=thr)continue;const l=ev[ev.length-1];if(l&&s.t-l.last<=0.35){l.last=s.t;l.d=Math.max(l.d,s.d)}else ev.push({t:s.t,last:s.t,d:s.d})}
-  const near1=g=>g>=0.75&&g<=1.3,near=g=>near1(g)||(g>=1.75&&g<=2.3)||(g>=2.75&&g<=3.3); /* 2–3 s gaps = ticks lost in video noise */
-  for(let i=0;i+2<ev.length;i++){
-    const g1=ev[i+1].t-ev[i].t,g2=ev[i+2].t-ev[i+1].t;
-    if(!(near(g1)&&near(g2)&&(near1(g1)||near1(g2))))continue;
-    let n=3;while(i+n<ev.length&&near(ev[i+n].t-ev[i+n-1].t))n++;
-    const run=ev.slice(i,i+n),tickD=run.slice(1).map(e=>e.d).sort((a,b)=>a-b)[Math.floor((n-1)/2)];
-    const prev=ev[i-1];let start,how;
+  const near1=g=>g>=0.75&&g<=1.3,near=g=>near1(g)||(g>=1.75&&g<=2.3)||(g>=2.75&&g<=3.3);
+  const med=a=>{const b=[...a].sort((x,y)=>x-y);return b[Math.floor((b.length-1)/2)]};
+  const chainFrom=i=>{const c=[i];let last=i;
+    for(;;){let j=last+1;while(j<ev.length&&ev[j].t-ev[last].t<0.75)j++;
+      if(j<ev.length&&near(ev[j].t-ev[last].t)){c.push(j);last=j}else break}
+    return c};
+  const pick=(c,short)=>{
+    const tickD=med(c.slice(1).map(k=>ev[k].d));
+    while(c.length>3&&ev[c[0]].d<0.3*tickD)c=c.slice(1);
+    const i=c[0],n=c.length,prev=ev[i-1];let start,how;
     const gap=prev?ev[i].t-prev.t:9;
-    /* The FTC overlay always changes at the buzzer (the auto icon appears), then ticks once a second.
-       So the start is the earliest change in the countdown chain: an off-grid change shortly before the
-       first tick if there is one, otherwise the first change of the run itself. Big switches mean high confidence. */
-    if(prev&&((gap>0.15&&gap<0.75)||(gap<=2.3&&prev.d>=1.5*tickD))){start=prev.t;how='switch, then ticks'}
+    if(prev&&prev.d>=0.3*tickD&&((gap>0.15&&gap<0.75)||(gap<=2.3&&prev.d>=1.5*tickD))){start=prev.t;how='switch, then ticks'}
     else{start=ev[i].t;how=ev[i].d>=1.5*tickD?'switch, then ticks':'first change of the countdown'}
-    const conf=how.startsWith('switch')&&n>=5?'high':'medium';
-    return{start,how,conf,ticks:n,ev,thr,run}}
+    const conf=short?'low':how.startsWith('switch')?'high':'medium';
+    return{start,how,conf,ticks:n,ev,thr,run:c.map(k=>ev[k])}};
+  let best=null;
+  for(let i=0;i+2<ev.length;i++){
+    const c=chainFrom(i);if(c.length<3)continue;
+    const g1=ev[c[1]].t-ev[c[0]].t,g2=ev[c[2]].t-ev[c[1]].t;
+    if(!(near1(g1)||near1(g2)))continue;
+    if(c.length>=MIN_RUN)return pick(c,false);
+    if(!best||c.length>best.length)best=c}
+  if(best)return pick(best,true);
   return{start:null,ev,thr}}
 window.labFindStart=findStart;
 
@@ -232,7 +251,7 @@ function loadYT(id){mode='yt';vid.hidden=true;$('#empty').hidden=true;const f=do
   yt=new YT.Player('yt',{videoId:id,playerVars:{rel:0,playsinline:1,controls:0,disablekb:1,iv_load_policy:3,origin:location.origin}})}
 const cur=()=>matches.find(m=>m.id===curId);
 function pick(id){curId=id;result=null;const m=cur();renderList();renderResult();drawChart(null);
-  if(!m)return;const p=parseYT(m.url);if(p&&!localFor[id]){loadYT(p.id);status('')}
+  if(!m)return;const p=parseYT(m.url);boxVid=p?.id||null;{const b=boxVid&&readBox('lab-box:'+boxVid);if(b)box=b;drawBox()}if(p&&!localFor[id]){loadYT(p.id);status('')}
   else if(localFor[id]){useLocal(localFor[id])}
   else{mode=null;$('#empty').hidden=false;$('#empty').textContent='This match has no YouTube link. Use a video file.'}}
 const localFor={};
@@ -250,12 +269,12 @@ function drawBox(){const r=layer.getBoundingClientRect();layer.width=r.width;lay
   lctx.strokeRect(b[0]*r.width,b[1]*r.height,(b[2]-b[0])*r.width,(b[3]-b[1])*r.height)}
 new ResizeObserver(drawBox).observe(layer);
 $('#drawBtn').onclick=()=>{drawing=!drawing;layer.classList.toggle('draw',drawing);$('#drawBtn').textContent=drawing?'Drag on the video…':'Draw box';drawBox()};
-$('#resetBox').onclick=()=>{box=[...DEFAULT_BOX];LS.set('lab-box',JSON.stringify(box));drawBox();toast('Default box restored')};
+$('#resetBox').onclick=()=>{box=[...DEFAULT_BOX];saveBox();drawBox();toast('Default box restored')};
 const rel=e=>{const r=layer.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
 layer.addEventListener('pointerdown',e=>{if(!drawing)return;const p=rel(e);drag=[p[0],p[1],p[0],p[1]];layer.setPointerCapture(e.pointerId)});
 layer.addEventListener('pointermove',e=>{if(!drag)return;const p=rel(e);drag[2]=p[0];drag[3]=p[1];drawBox()});
 layer.addEventListener('pointerup',()=>{if(!drag)return;const b=[Math.min(drag[0],drag[2]),Math.min(drag[1],drag[3]),Math.max(drag[0],drag[2]),Math.max(drag[1],drag[3])];drag=null;
-  if(b[2]-b[0]>0.02&&b[3]-b[1]>0.02){box=b;LS.set('lab-box',JSON.stringify(box));toast('Clock box saved')}drawing=false;layer.classList.remove('draw');$('#drawBtn').textContent='Draw box';drawBox()});
+  if(b[2]-b[0]>0.02&&b[3]-b[1]>0.02){box=b;saveBox();toast(boxVid?'Clock box saved for this stream':'Clock box saved')}drawing=false;layer.classList.remove('draw');$('#drawBtn').textContent='Draw box';drawBox()});
 
 /* ---------- frame source: local file directly, YouTube through tab capture ---------- */
 const FORCE_CAPTURE=new URLSearchParams(location.search).has('forceCapture'); /* test switch: read files through tab capture too */
@@ -298,7 +317,7 @@ async function detect(m){
     if(!P.playing()){if(t>=W.to-0.5)break;P.play();continue}
     if(t<=last)continue;last=t;const g=grab();if(!g)continue;
     if(prev)S.push({t,d:diff(g,prev)});prev=g;
-    if(S.length%10===0){const r=findStart(S);if(r?.start!=null&&r.ticks>=5){found=r;break}}}
+    if(S.length%10===0){const r=findStart(S);if(r?.start!=null&&r.ticks>=6){found=r;break}}}
   P.pause();P.rate(1);
   const r=found||findStart(S);drawChart(S,r);
   if(!r||r.start==null){status(stopReq?'Stopped.':'No countdown found in that stretch. Check that the box covers the clock.');return{fail:true}}
