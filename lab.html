@@ -96,7 +96,17 @@ th,td{padding:5px 6px;text-align:right;border-bottom:1px solid var(--line);white
 th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
 th{font-size:12px;color:var(--mute);font-weight:600}
 .scroll{overflow-x:auto}
+.scanT td{vertical-align:top;white-space:normal;text-align:left;font-size:13px}.scanT th{text-align:left}.scanT td:first-child{width:24px}
+.scanT .ok{color:#0a7d4f;font-weight:700}.scanT .warn{color:#b26a00;font-weight:700}.scanT .bad{color:#c0262d;font-weight:700}.scanT .r{color:#c0262d;font-weight:700}.scanT .b{color:#1f5fbf;font-weight:700}
+.scanT button{font-size:12px;padding:3px 8px}.scanT tr.off td{opacity:.55}
 </style>
+  <div class="acc-tbl scan" id="scanCard">
+    <h3>Whole-stream scan <span class="muted" id="scanSum"></span></h3>
+    <p class="muted" style="margin:0 0 6px" id="scanNote">Finds every match in this stream: skims the video about once every 50 s reading the clock, pins down each start, then reads the match name and teams from the overlay. Nothing is saved until you review the list and press Save. Keep the video visible while it runs. Set this stream’s 2:30 picture first for best results.</p>
+    <div id="scanProg" class="muted"></div>
+    <div class="scroll"><table class="scanT" hidden id="scanT"><thead><tr><th></th><th>Found at</th><th>Overlay</th><th>Teams read</th><th>In the tool</th><th>Notes</th></tr></thead><tbody id="scanBody"></tbody></table></div>
+    <div class="row" style="margin-top:8px" id="scanActs" hidden><button class="acc" id="scanSave">Save checked starts</button><span class="muted" id="scanSaveNote"></span></div>
+  </div>
   <div class="acc-tbl">
     <h3>How close is it? <span class="muted" id="accSum"></span></h3>
     <div class="scroll"><table><thead><tr><th>Match</th><th>Event</th><th>Scout's start</th><th>Detected</th><th>Difference</th></tr></thead><tbody id="accBody"></tbody></table></div>
@@ -152,7 +162,7 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
   <div class="card">
     <h2><b>3</b>Detect</h2>
     <p class="muted" style="margin:0 0 6px" id="howNote">YouTube videos are read by sharing this tab: Chrome will ask once; choose <b>this tab</b>. The video plays at 2× for up to a minute.</p>
-    <div class="row"><button class="lab" id="detectBtn">Detect start</button><button id="batchBtn">Detect all in the list</button><button id="stopBtn" disabled>Stop</button></div>
+    <div class="row"><button class="lab" id="detectBtn">Detect start</button><button id="batchBtn">Detect all in the list</button><button id="scanBtn">Scan the whole stream</button><button id="stopBtn" disabled>Stop</button></div>
     <div id="status" class="muted"></div>
   </div>
   <div class="card res" id="resCard">
@@ -271,7 +281,7 @@ window.onYouTubeIframeAPIReady=()=>{ytReady=true;if(pendingYT){const p=pendingYT
 const P={t(){return mode==='yt'?(yt?.getCurrentTime?.()||0):mode==='file'?vid.currentTime:0},
   play(){mode==='yt'?yt?.playVideo?.():vid.play().catch(()=>{})},pause(){mode==='yt'?yt?.pauseVideo?.():vid.pause()},
   playing(){return mode==='yt'?yt?.getPlayerState?.()===1:mode==='file'&&!vid.paused},
-  seek(s){s=Math.max(0,s);mode==='yt'?yt?.seekTo?.(s,true):vid.currentTime=s},rate(r){mode==='yt'?yt?.setPlaybackRate?.(r):vid.playbackRate=r}};
+  seek(s){s=Math.max(0,s);mode==='yt'?yt?.seekTo?.(s,true):vid.currentTime=s},dur(){return mode==='yt'?(yt?.getDuration?.()||0):mode==='file'?(vid.duration||0):0},rate(r){mode==='yt'?yt?.setPlaybackRate?.(r):vid.playbackRate=r}};
 function loadYT(id){mode='yt';vid.hidden=true;$('#empty').hidden=true;const f=document.querySelector('.vbox iframe');if(f)f.style.display='';
   if(!ytReady){pendingYT=id;return}
   if(yt?.cueVideoById){yt.cueVideoById({videoId:id});return}
@@ -346,25 +356,28 @@ function windowFor(m){const p=parseYT(m.url);
   const s=p?.start||0;return{from:Math.max(0,s-5),to:s+75,why:'from the beginning of the video'}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitReady(){for(let i=0;i<80;i++){if(mode==='file'?vid.readyState>=2:(yt?.getPlayerState&&yt.getDuration?.()>0))return true;await sleep(150)}return false}
+/* play a stretch of video at 2× and find the start in it (used by Detect and by the stream scan) */
+async function watchWindow(W,talk){
+  P.seek(W.from);P.rate(2);await sleep(700);P.play();
+  const S=[];let prev=null,found=null,last=-1,armedAt=ref?null:W.from,streak=0;const frames=[];const t0=performance.now(),maxMs=(W.to-W.from)/2*1000+20000;
+  while(!stopReq){await sleep(40);const t=P.t();if(t>=W.to)break;if(performance.now()-t0>maxMs){if(talk)status('Timed out waiting for the video.');break}
+    if(!P.playing()){if(t>=W.to-0.5)break;P.play();continue}
+    if(t<=last)continue;last=t;if(viaScreen()&&!overlayOnScreen()){await keepVideoOnScreen();continue}const g=grab();if(!g)continue;
+    if(armedAt==null){ /* waiting for the clock to show 2:30 */
+      streak=likeness(g,ref)>=REF_MATCH?streak+1:0;
+      if(streak<3)continue;armedAt=t;if(talk)status(`Clock at 2:30 seen at ${fmt(t)}. Watching for the start…`)}
+    frames.push({t,g});if(frames.length>400)frames.shift();
+    if(prev)S.push({t,d:diff(g,prev)});prev=g;
+    if(S.length%10===0){const r=findStart(S);if(r?.start!=null&&r.ticks>=6){found=r;break}}}
+  P.pause();P.rate(1);
+  const r=found||findStart(S);drawChart(S,r);return{r,armedAt,frames,S}}
 async function detect(m){
   if(!m){toast('Pick a match first');return null}
   if((mode==='yt'||FORCE_CAPTURE)&&!(await ensureCapture()))return null;
   if(!(await waitReady())){status('The video didn’t load.');return null}
   if(!(await keepVideoOnScreen())){status('Make the window taller so the bottom of the video fits on screen: the lab reads it through tab sharing.');return null}
   const W=windowFor(m);status(`Reading ${fmt(W.from)}–${fmt(W.to)} ${W.why}…`);
-  P.seek(W.from);P.rate(2);await sleep(700);P.play();
-  const S=[];let prev=null,found=null,last=-1,armedAt=ref?null:W.from,streak=0;const frames=[];const t0=performance.now(),maxMs=(W.to-W.from)/2*1000+20000;
-  while(!stopReq){await sleep(40);const t=P.t();if(t>=W.to)break;if(performance.now()-t0>maxMs){status('Timed out waiting for the video.');break}
-    if(!P.playing()){if(t>=W.to-0.5)break;P.play();continue}
-    if(t<=last)continue;last=t;if(viaScreen()&&!overlayOnScreen()){await keepVideoOnScreen();continue}const g=grab();if(!g)continue;
-    if(armedAt==null){ /* waiting for the clock to show 2:30 */
-      streak=likeness(g,ref)>=REF_MATCH?streak+1:0;
-      if(streak<3)continue;armedAt=t;status(`Clock at 2:30 seen at ${fmt(t)}. Watching for the start…`)}
-    frames.push({t,g});if(frames.length>400)frames.shift();
-    if(prev)S.push({t,d:diff(g,prev)});prev=g;
-    if(S.length%10===0){const r=findStart(S);if(r?.start!=null&&r.ticks>=6){found=r;break}}}
-  P.pause();P.rate(1);
-  const r=found||findStart(S);drawChart(S,r);
+  const {r,armedAt,frames}=await watchWindow(W,true);
   if(ref&&armedAt==null){status(stopReq?'Stopped.':`The box never showed the 2:30 clock between ${fmt(W.from)} and ${fmt(W.to)}. Check the box, or set the 2:30 picture again.`);return{fail:true}}
   if(!r||r.start==null){status(stopReq?'Stopped.':'No countdown found in that stretch. Check that the box covers the clock.');return{fail:true}}
   const sd={t:+r.start.toFixed(2),conf:r.conf,how:r.how,ticks:r.ticks,box,method:mode==='yt'||FORCE_CAPTURE?'tab-capture':'file',at:Date.now(),by:me.name};
@@ -383,7 +396,7 @@ $('#batchBtn').onclick=async()=>{if(running)return;const list=filtered().filter(
   for(const m of list){if(stopReq)break;n++;pick(m.id);await sleep(1200);status(`Match ${n} of ${list.length}: ${m.label}`);const r=await detect(m);if(r&&!r.fail){ok++;if(!stopReq)await checkTeams(m,r.t,true)}}
   setBusy(false);running=false;status(`Done: start found in ${ok} of ${n} matches.`);renderList();renderAcc();renderResult()};
 $('#stopBtn').onclick=()=>{stopReq=true};
-function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect;$('#teamsBtn').disabled=b||!cur()||(cur().startDetect?.t??cur().start)==null}
+function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#scanBtn').disabled=b;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect;$('#teamsBtn').disabled=b||!cur()||(cur().startDetect?.t??cur().start)==null}
 
 
 /* ---------- teams check: read the overlay's team numbers and match label ----------
@@ -392,7 +405,7 @@ function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#sto
    side colour is read from the score panels next to the clock. Team numbers come from the schedule, so
    referee edits never change them; this is how a found match is tied to FTCScout's list. */
 const OV={cells:{L1:[0.262,0.862,0.330,0.917],L2:[0.262,0.932,0.330,0.986],R1:[0.666,0.862,0.737,0.917],R2:[0.666,0.932,0.737,0.986]},
-  label:[0.60,0.78,0.80,0.83],side:{L:[0.36,0.88,0.42,0.95],R:[0.58,0.88,0.64,0.95]}};
+  label:[0.60,0.78,0.80,0.83],side:{L:[0.36,0.88,0.42,0.95],R:[0.58,0.88,0.64,0.95]},clock:[0.452,0.866,0.552,0.955]};
 const TESS='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/',TCORE='https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',TLANG='https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int';
 let ocrP=null;
 function ocrReady(){if(ocrP)return ocrP;ocrP=(async()=>{
@@ -400,7 +413,8 @@ function ocrReady(){if(ocrP)return ocrP;ocrP=(async()=>{
   const opt={workerPath:TESS+'worker.min.js',corePath:TCORE,langPath:TLANG};
   const dig=await Tesseract.createWorker('eng',1,opt);await dig.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'7'});
   const txt=await Tesseract.createWorker('eng',1,opt);await txt.setParameters({tessedit_pageseg_mode:'7'});
-  return{dig,txt}})();ocrP.catch(()=>{ocrP=null});return ocrP}
+  const clk=await Tesseract.createWorker('eng',1,opt);await clk.setParameters({tessedit_char_whitelist:'0123456789:',tessedit_pageseg_mode:'7'});
+  return{dig,txt,clk}})();ocrP.catch(()=>{ocrP=null});return ocrP}
 /* a region of the video as a clean black-on-white (or white-on-black) picture for the text reader */
 function regionPic(fr,h,inset){if(viaScreen()&&!overlayOnScreen())return null;const R=videoRectIn();if(!R.w||!R.h||!R.src.videoWidth)return null;let b=fr;
   if(inset){const ix=(b[2]-b[0])*0.06,iy=(b[3]-b[1])*0.08;b=[b[0]+ix,b[1]+iy,b[2]-ix,b[3]-iy]}
@@ -430,8 +444,11 @@ async function showFrameAt(t){P.rate(1);P.seek(t);P.play();const t0=performance.
   await sleep(mode==='yt'||FORCE_CAPTURE?250:60)}
 let lastPics=null;
 const oneOff=(a,b)=>a.length===b.length&&a.length>=4&&[...a].filter((ch,i)=>ch!==b[i]).length===1;
-function parseLabel(t){const m=(t||'').match(/(ualif\w*|quals?|semi\W?final|final|playoff|match)\D{0,3}(\d+)/i);if(!m)return null;const k=m[1].toLowerCase();
-  return{kind:/ualif|qual/.test(k)?'Q':/semi/.test(k)?'SF':/final/.test(k)?'F':'M',n:+m[2]}}
+/* overlay label → the tool's naming: "Qualification 4 of 11" → Q4, "Finals Match 1" → F1, "Playoff Match 3" → P3 */
+function parseLabel(t){t=t||'';const num=t.match(/(\d+)\s*of\s*\d+/i)||t.match(/(\d+)/);if(!num)return null;
+  const kind=/ualif|qual/i.test(t)?'Q':/final/i.test(t)&&!/semi/i.test(t)?'F':/semi|playoff|match|elim/i.test(t)?'P':null;return kind?{kind,n:+num[1]}:null}
+const labelKey=t=>{const p=parseLabel(t);return p?p.kind+p.n:null};
+const toolKey=m=>{const x=(m.label||'').toUpperCase().replace(/[\s-]/g,'').match(/^([A-Z]+)(\d+)$/);return x?x[1][0]+(+x[2]):null};
 /* compare what the overlay shows with the match's teams in the tool */
 function judgeTeams(m,ov){const T=m.teams||{},red=[T.r1,T.r2].map(x=>String(x||'').trim()).filter(Boolean),blue=[T.b1,T.b2].map(x=>String(x||'').trim()).filter(Boolean);
   const cell=k=>ov.cells[k]&&ov.cells[k].conf>=55?ov.cells[k].n:'';const L=[cell('L1'),cell('L2')].filter(Boolean),R=[cell('R1'),cell('R2')].filter(Boolean);
@@ -448,8 +465,7 @@ function judgeTeams(m,ov){const T=m.teams||{},red=[T.r1,T.r2].map(x=>String(x||'
   else if(per.length&&per.every(p=>p.any)&&redSide)status='sides';
   else if(all.length<4&&per.filter(p=>p.any).length===all.length)status='partial';
   else status='mismatch';
-  const lab=parseLabel(ov.label),mine=(m.label||'').match(/^\s*([A-Za-z]+)\s*-?\s*(\d+)/);
-  const labelOk=lab&&mine?(lab.n===+mine[2]&&(lab.kind==='M'||mine[1].toUpperCase().startsWith(lab.kind[0]))):null;
+  const lk=labelKey(ov.label),mk=toolKey(m);const labelOk=lk&&mk?lk===mk:null;
   return{status,redSide,shownRed,shownBlue,left:L,right:R,extra,label:ov.label,labelOk,cells:ov.cells}}
 const RANK={match:5,likely:4,sides:3,partial:2,mismatch:1,unread:0};
 async function checkTeams(m,startT,quiet){
@@ -484,6 +500,117 @@ function renderTeams(){const m=cur(),tc=m?.teamCheck,out=$('#teamsOut');$('#team
       const cap=document.createElement('figcaption');cap.textContent=k==='label'?(tc.label||'–'):`${lastPics.cells[k]?.n||'–'} (${lastPics.cells[k]?.conf??0}%)`;f.append(cap);box.append(f)}}}
 $('#teamsBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);$('#teamsOut').textContent='Reading the overlay…';
   try{await checkTeams(cur(),null,false)}finally{setBusy(false);running=false;renderTeams()}};
+
+
+/* ---------- whole-stream scan ----------
+   1. Skim: every ~50 s, read the clock digits. A match keeps the clock running ~158 s, so it is always read
+      2–3 times. Each reading gives a rough start: in auto the clock counts 2:30→2:00; then a separate 0:08→0:01
+      pause; teleop 2:00→0:00. A reading of 0:01–0:08 could be the pause or the end of teleop, so it gives two
+      guesses, and neighbouring readings settle which. 2:30 (not started) and 0:00 (over) give none.
+   2. Pin down each start with the same detector as Detect, then confirm it: 5 s later the clock must read ~2:25.
+   3. Read the match name and teams from the overlay, and match them to this stream's matches in the tool.
+   Nothing is saved until a mentor reviews the list. */
+const SKIM=50;
+async function readClock(){const o=await ocrReady();const c=regionPic(OV.clock,70,false);if(!c||c.blank)return null;
+  const {data}=await o.clk.recognize(c);const t=(data.text||'').replace(/\s/g,''),x=t.match(/^([0-2]):?([0-5]\d)$/),v=x?+x[1]*60+ +x[2]:null;
+  return{text:t,r:x&&data.confidence>=60?v:null,v}} /* r: confident reading; v: any reading that looks like a clock */
+function startGuesses(t,r){ /* the clock shows time left rounded up */
+  if(r==null||r===0||r>150)return[];if(r===150)return[];
+  if(r>120)return[{s:t-(150-r)-0.5,w:1}];
+  if(r===120)return[{s:t-34,w:0.6,wide:true}]; /* end of auto or start of teleop */
+  if(r>8)return[{s:t-(158-r)-0.5,w:1}];
+  return[{s:t-(38-r)-0.5,w:0.5},{s:t-(158-r)-0.5,w:0.5}]}
+function clusterGuesses(G){const g=[...G].sort((a,b)=>a.s-b.s),C=[];
+  for(const x of g){const c=C[C.length-1];if(c&&x.s-c.last<=6){c.items.push(x);c.last=x.s;c.w+=x.w}else C.push({items:[x],last:x.s,w:x.w})}
+  for(const c of C){const strong=c.items.filter(x=>x.w>=1),use=strong.length?strong:c.items;c.est=use.reduce((a,x)=>a+x.s,0)/use.length;c.wide=!strong.length&&c.items.some(x=>x.wide)}
+  return C.sort((a,b)=>b.w-a.w)}
+let scan=null; /* {vid, rows:[...]} */
+async function scanStream(){
+  const m0=cur();if(!m0||!mode){toast('Pick a match from the stream first');return}
+  if(viaScreen()&&!(await ensureCapture()))return;
+  if(!(await waitReady())){status('The video didn’t load.');return}
+  try{await ocrReady()}catch(e){status('Couldn’t load the text reader (needs internet).');return}
+  if(!(await keepVideoOnScreen())){status('Make the window taller so the bottom of the video fits on screen: the lab reads it through tab sharing.');return}
+  const D=P.dur();if(!D){status('Couldn’t tell how long the video is.');return}
+  const vidId=boxVid,prog=t=>{$('#scanProg').textContent=t};
+  scan={vid:vidId,rows:[]};$('#scanT').hidden=true;$('#scanActs').hidden=true;$('#scanCard').scrollIntoView({block:'nearest'});await keepVideoOnScreen();
+  /* 1. skim */
+  const G=[];let reads=0,seen=0;
+  for(let t=3;t<D-2&&!stopReq;t+=SKIM){await showFrameAt(t);const c=await readClock();reads++;const now=P.t();
+    if(c&&c.r!=null){seen++;G.push(...startGuesses(now,c.r))}
+    prog(`Skimming ${fmt(t)} of ${fmt(D)} · clock read ${seen} of ${reads} times`)}
+  P.pause();if(stopReq){prog('Stopped.');return}
+  /* 2. pin down + 3. identify */
+  const C=clusterGuesses(G),found=[];let n=0;
+  for(const c of C){if(stopReq)break;n++;
+    if(found.some(f=>Math.abs(f.start-c.est)<25))continue; /* already found from a stronger guess */
+    prog(`Checking possible match ${n} of ${C.length} near ${fmt(c.est)} · ${found.length} found`);
+    const W={from:Math.max(0,c.est-(c.wide?20:15)),to:Math.min(D,c.est+(c.wide?30:25))};
+    const {r}=await watchWindow(W,false);if(!r||r.start==null)continue;
+    if(found.some(f=>Math.abs(f.start-r.start)<25))continue;
+    /* a real start has the clock at 2:30 just before it and ~2:25 five seconds after; any reading that
+       says otherwise rules it out (a guess that landed mid-match finds the running countdown instead) */
+    await showFrameAt(r.start-1.6);const cb=await readClock();await showFrameAt(r.start+5);const ca=await readClock();
+    const vb=cb?.v,va=ca?.v;if((vb!=null&&vb<148)||(va!=null&&Math.abs(va-145)>3))continue;
+    const clockOk=vb===150||(va!=null&&Math.abs(va-145)<=3)?true:null;
+    let ov=await readOverlay();if(ov){await sleep(400);ov=mergeReads(ov,await readOverlay())}
+    if(ov&&(!labelKey(ov.label)||Object.values(ov.cells).filter(x=>x.n&&x.conf>=55).length<4))for(const off of [35,95]){await showFrameAt(r.start+off);const o2=await readOverlay();ov=mergeReads(ov,o2);if(labelKey(ov?.label)&&Object.values(ov.cells).filter(x=>x.n&&x.conf>=55).length>=4)break}
+    found.push({start:+r.start.toFixed(2),conf:r.conf,how:r.how,ticks:r.ticks,clockOk,ov})}
+  P.pause();
+  found.sort((a,b)=>a.start-b.start);
+  scan.rows=identify(found,vidId);renderScan();
+  prog(stopReq?`Stopped. ${found.length} match${found.length===1?'':'es'} found so far.`:`Done: ${found.length} match${found.length===1?'':'es'} found in ${fmt(D)} of video.`)}
+function identify(found,vidId){const pool=matches.filter(m=>parseYT(m.url)?.id===vidId);
+  const rows=found.map(f=>{const key=labelKey(f.ov?.label),row={...f,key,match:null,j:null,how:''};
+    const byLabel=key?pool.find(m=>toolKey(m)===key):null;
+    if(byLabel){row.match=byLabel;row.j=judgeTeams(byLabel,f.ov);row.how='label'}
+    else if(f.ov){for(const m of pool){const j=judgeTeams(m,f.ov);if(j.status==='match'||j.status==='likely'){row.match=m;row.j=j;row.how='teams';break}}}
+    if(!row.j&&f.ov)row.j=judgeTeams({teams:{},label:''},f.ov);
+    return row});
+  /* the same match found more than once (replayed, or aborted and restarted): keep the last one */
+  const last={};rows.forEach((r,i)=>{if(r.match)last[r.match.id]=i});
+  rows.forEach((r,i)=>{if(r.match&&last[r.match.id]!==i)r.replaced=rows[last[r.match.id]].start});
+  for(const r of rows)r.apply=defaultApply(r);return rows}
+function teamsOk(r){return r.j&&(r.j.status==='match'||r.j.status==='likely')}
+function defaultApply(r){if(!r.match||r.replaced||!teamsOk(r))return false;const m=r.match;
+  if(m.start==null||m.startAuto)return true;const by=m.startByName||'';if(by.endsWith('(lab)')||by.endsWith('(scan)'))return true;
+  return Math.abs(m.start-r.start)<=1.5}
+function sideTeams(r){const j=r.j;if(!j)return'–';
+  return j.redSide?`<span class="r">Red</span> ${esc(j.shownRed.join(', ')||'?')} · <span class="b">Blue</span> ${esc(j.shownBlue.join(', ')||'?')}`:`${esc(j.left.join(', ')||'?')} · ${esc(j.right.join(', ')||'?')}`}
+function renderScan(){if(!scan)return;const rows=scan.rows;$('#scanT').hidden=!rows.length;$('#scanActs').hidden=!rows.length;
+  $('#scanSum').textContent=rows.length?`${rows.length} found · ${rows.filter(r=>r.apply).length} checked`:'';
+  $('#scanBody').innerHTML=rows.map((r,i)=>{const m=r.match,notes=[];
+    if(r.replaced)notes.push(`<span class="warn">Same match found again at ${fmt(r.replaced)}</span> (replay or restart); that later run is the one to keep.`);
+    if(!m)notes.push(r.key||r.j?.left?.length?`<span class="warn">Not in the tool for this stream.</span> <button data-add="${i}">Add as new match</button>`:'<span class="warn">Couldn’t read which match this is.</span>');
+    else if(!teamsOk(r))notes.push(r.j?.status==='sides'?'<span class="bad">Red and Blue are swapped</span> compared with the tool.':`<span class="bad">Teams don’t match</span> ${esc(m.label)} in the tool.`);
+    else notes.push(`<span class="ok">Teams ✓</span>${r.how==='teams'?' (matched by teams; label unreadable)':''}`);
+    if(r.replaced){}
+    else if(m&&m.start!=null&&!m.startAuto){const d=r.start-m.start,by=m.startByName||'a scout';notes.push(Math.abs(d)<=1.5?`Start agrees with ${esc(by)} (${d>=0?'+':''}${d.toFixed(1)} s).`:`<span class="warn">${esc(by)} marked ${fmt(m.start)}</span> (${d>=0?'+':''}${d.toFixed(1)} s): check to replace it.`)}
+    else if(m)notes.push(m.startAuto?`Replaces the estimate ${fmt(m.start)} (${(r.start-m.start>=0?'+':'')+(r.start-m.start).toFixed(1)} s).`:'No start yet.');
+    if(r.clockOk==null)notes.push('<span class="muted">Clock not confirmed.</span>');
+    const ovl=r.ov?.label?esc(r.ov.label):'<span class="muted">label unreadable</span>';
+    return`<tr class="${r.apply?'':'off'}"><td><input type="checkbox" data-i="${i}" ${r.apply?'checked':''} ${m?'':'disabled'}></td><td><b>${fmt(r.start)}</b><br><span class="muted">${esc(r.conf)} · ${r.ticks} ticks</span><br><button data-watch="${i}">Watch</button></td>
+      <td>${ovl}</td><td>${sideTeams(r)}</td><td>${m?`<b>${esc(m.label)}</b><br><span class="muted"><span class="r">R</span> ${esc([m.teams?.r1,m.teams?.r2].filter(Boolean).join(', '))} · <span class="b">B</span> ${esc([m.teams?.b1,m.teams?.b2].filter(Boolean).join(', '))}</span>`:'–'}</td><td>${notes.join('<br>')}</td></tr>`}).join('')}
+$('#scanBody').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)return;scan.rows[+i].apply=e.target.checked;renderScan()});
+$('#scanBody').addEventListener('click',async e=>{const w=e.target.dataset.watch,a=e.target.dataset.add;
+  if(w!=null){P.seek(scan.rows[+w].start-3);P.rate(1);P.play();$('#vbox').scrollIntoView({block:'nearest'})}
+  if(a!=null){const r=scan.rows[+a];const pool=matches.filter(m=>parseYT(m.url)?.id===scan.vid),ev=pool[0]?.event||cur()?.event||'',base=pool[0]||cur();
+    const key=r.key||'Match';const j=r.j||{shownRed:[],shownBlue:[]};const red=j.redSide?j.shownRed:[],blue=j.redSide?j.shownBlue:[];
+    const url=`https://youtu.be/${scan.vid}?t=${Math.max(0,Math.floor(r.start-10))}`;
+    if(!confirm(`Add ${key} (${ev}) to the tool with Red ${red.join(', ')||'?'} and Blue ${blue.join(', ')||'?'}?`))return;
+    const ref=doc(collection(db,'teams',teamId,'matches'));const nm={event:ev,label:key,url,teams:{r1:red[0]||'',r2:red[1]||'',b1:blue[0]||'',b2:blue[1]||''},start:null,created:Date.now(),createdBy:me.uid,scouted:{}};
+    const b=writeBatch(db);b.set(ref,nm);await b.commit().catch(e2=>toast('Could not save: '+e2.code));
+    r.match={id:ref.id,...nm};r.j=judgeTeams(r.match,r.ov);r.how='added';r.apply=teamsOk(r);renderScan();toast(key+' added')}});
+$('#scanSave').onclick=async()=>{if(!scan)return;const rows=scan.rows.filter(r=>r.apply&&r.match);if(!rows.length){toast('Nothing checked');return}
+  if(!confirm(`Save the scanned start for ${rows.length} match${rows.length>1?'es':''}? This changes them for everyone.`))return;
+  const b=writeBatch(db),now=Date.now();
+  for(const r of rows){const j=r.j;
+    const sd={t:r.start,conf:r.conf,how:r.how||'',ticks:r.ticks,box,method:'scan',at:now,by:me.name};
+    const tc={blank:false,status:j.status,label:r.ov?.label||'',labelOk:j.labelOk,red:j.shownRed,blue:j.shownBlue,left:j.left,right:j.right,redSide:j.redSide,extra:j.extra,t:+(r.start+5).toFixed(1),at:now,by:me.name};
+    b.update(mref(r.match.id),{start:r.start,startAuto:false,startBy:me.uid,startByName:me.name+' (scan)',startDetect:sd,teamCheck:tc})}
+  try{await b.commit();toast(`Saved ${rows.length} start${rows.length>1?'s':''}.`,4000);$('#scanSaveNote').textContent=`Saved ${rows.length} at ${new Date().toLocaleTimeString()}.`}catch(e){toast('Could not save: '+e.code)}};
+$('#scanBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);
+  try{await scanStream()}finally{setBusy(false);running=false;renderList()}};
 
 /* ---------- result + apply ---------- */
 function renderResult(){const m=cur(),sd=m?.startDetect;
