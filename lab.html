@@ -96,6 +96,7 @@ th,td{padding:5px 6px;text-align:right;border-bottom:1px solid var(--line);white
 th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
 th{font-size:12px;color:var(--mute);font-weight:600}
 .scroll{overflow-x:auto}
+.tipt{border:1px solid var(--line);background:var(--soft);border-radius:4px;padding:0 5px;font-size:12px;cursor:pointer;margin:0 3px 3px 0}
 .scanT td{vertical-align:top;white-space:normal;text-align:left;font-size:13px}.scanT th{text-align:left}.scanT td:first-child{width:24px}
 .scanT .ok{color:#0a7d4f;font-weight:700}.scanT .warn{color:#b26a00;font-weight:700}.scanT .bad{color:#c0262d;font-weight:700}.scanT .r{color:#c0262d;font-weight:700}.scanT .b{color:#1f5fbf;font-weight:700}
 .scanT button{font-size:12px;padding:3px 8px}.scanT tr.off td{opacity:.55}
@@ -110,6 +111,8 @@ th{font-size:12px;color:var(--mute);font-weight:600}
   <div class="acc-tbl">
     <h3>How close is it? <span class="muted" id="accSum"></span></h3>
     <div class="scroll"><table><thead><tr><th>Match</th><th>Event</th><th>Scout's start</th><th>Detected</th><th>Difference</th></tr></thead><tbody id="accBody"></tbody></table></div>
+    <h3 style="margin-top:14px">Tips vs FTCScout <span class="muted" id="tipSum"></span></h3>
+    <div class="scroll"><table><thead><tr><th>Match</th><th>Event</th><th>Red: seen / FTCScout</th><th>Blue: seen / FTCScout</th><th>Auto tips: seen / FTCScout</th></tr></thead><tbody id="tipBody"></tbody></table></div>
     <p class="muted" style="margin:6px 0 0">Compares detections with starts a scout marked by pressing T. Scouts' own reaction time is usually 0.2–0.4 s.</p>
   </div>
 </section>
@@ -160,6 +163,12 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
     <div class="row" style="margin-top:6px"><button id="refSet">Use current frame</button><button id="refClear">Clear</button></div>
   </div>
   <div class="card">
+    <h2><b>H</b>Hive boxes (for tips)</h2>
+    <p class="muted" style="margin:0 0 6px">Tips are found by watching each hive’s cell nearest the camera. Pause on a frame where that cell is <b>down</b>, then draw a box around its white bottom tray. While it’s down the box is mostly white; when the hive tips the cell swings up and the box shows the banner and floor instead. Each stream remembers its boxes.</p>
+    <div class="row"><button id="drawRed">Draw Red hive box</button><button id="drawBlue">Draw Blue hive box</button><button id="hiveCheck">Check boxes</button></div>
+    <div class="muted" id="hiveLive" style="margin-top:6px;font-size:13px"></div>
+  </div>
+  <div class="card">
     <h2><b>3</b>Detect</h2>
     <p class="muted" style="margin:0 0 6px" id="howNote">YouTube videos are read by sharing this tab: Chrome will ask once; choose <b>this tab</b>. The video plays at 2× for up to a minute.</p>
     <div class="row"><button class="lab" id="detectBtn">Detect start</button><button id="batchBtn">Detect all in the list</button><button id="scanBtn">Scan the whole stream</button><button id="stopBtn" disabled>Stop</button></div>
@@ -172,6 +181,7 @@ select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var
     <div class="stat" id="resCmp"></div>
     <div class="row"><button id="seekRes" disabled>Watch it</button><button class="acc" id="applyBtn" disabled>Use as match start</button></div>
     <div class="teams" id="teamsBox"><div class="th"><b>Teams in the overlay</b><button id="teamsBtn" disabled>Check teams</button></div><div id="teamsOut" class="muted">Read after a detection, or press Check teams.</div></div>
+    <div class="teams" id="tipsBox"><div class="th"><b>Hive tips</b><span><button id="tipsBtn" disabled>Read tips</button> <button id="tipsAllBtn">All in the list</button></span></div><div id="tipsOut" class="muted">Watches each hive’s camera-side cell through the match and counts each swing up or down.</div></div>
     <div id="refOffer" hidden><canvas id="offerC" width="96" height="48"></canvas><button id="offerBtn">Save as this stream’s 2:30 picture</button><div class="muted" style="font-size:12.5px;margin-top:4px">This is the box just before the detected start. If it shows the clock at 2:30, save it so later detections on this stream ignore anything in the box before the clock appears.</div></div>
   </div>
 </aside>
@@ -266,7 +276,7 @@ onAuthStateChanged(auth,async u=>{
   try{const md=await getDoc(doc(db,'teams',t,'members',u.uid));if(!md.exists())throw 0;me={uid:u.uid,name:md.data().name||'Scout'};teamId=t}
   catch(e){gate('Not a member of team '+t,'Join the team in the <a href="./">scouting tool</a> first.');return}
   $('#gate').hidden=true;$('#app').hidden=false;
-  onSnapshot(collection(db,'teams',teamId,'matches'),snap=>{matches=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.created||0)-(b.created||0));renderList();renderAcc();renderResult()});
+  onSnapshot(collection(db,'teams',teamId,'matches'),snap=>{matches=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.created||0)-(b.created||0));renderList();renderAcc();renderTipAcc();renderResult()});
   drawBox()});
 
 /* ---------- player ---------- */
@@ -288,7 +298,7 @@ function loadYT(id){mode='yt';vid.hidden=true;$('#empty').hidden=true;const f=do
   yt=new YT.Player('yt',{videoId:id,playerVars:{rel:0,playsinline:1,controls:0,disablekb:1,iv_load_policy:3,origin:location.origin}})}
 const cur=()=>matches.find(m=>m.id===curId);
 function pick(id){curId=id;result=null;const m=cur();renderList();renderResult();drawChart(null);
-  if(!m)return;const p=parseYT(m.url);boxVid=p?.id||null;{const b=boxVid&&readBox('lab-box:'+boxVid);if(b)box=b;drawBox();loadRef();$('#refOffer').hidden=true}if(p&&!localFor[id]){loadYT(p.id);status('')}
+  if(!m)return;const p=parseYT(m.url);boxVid=p?.id||null;{const b=boxVid&&readBox('lab-box:'+boxVid);if(b)box=b;loadHive();drawBox();loadRef();$('#refOffer').hidden=true}if(p&&!localFor[id]){loadYT(p.id);status('')}
   else if(localFor[id]){useLocal(localFor[id])}
   else{mode=null;$('#empty').hidden=false;$('#empty').textContent='This match has no YouTube link. Use a video file.'}}
 const localFor={};
@@ -297,15 +307,27 @@ $('#localBtn').onclick=()=>$('#localFile').click();
 $('#localFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f||!curId)return;const u=URL.createObjectURL(f);localFor[curId]=u;useLocal(u);toast('Using '+f.name+' for this match')};
 $('#playBtn').onclick=()=>P.playing()?P.pause():P.play();
 $('#back5').onclick=()=>P.seek(P.t()-5);$('#fwd5').onclick=()=>P.seek(P.t()+5);
-setInterval(()=>{$('#vt').textContent=fmt(P.t());$('#playBtn').textContent=P.playing()?'Pause':'Play';if(!running)preview()},250);
+setInterval(()=>{$('#vt').textContent=fmt(P.t());$('#playBtn').textContent=P.playing()?'Pause':'Play';if(!running){preview();hiveLive()}},250);
 
 /* ---------- clock box ---------- */
-const layer=$('#boxLayer'),lctx=layer.getContext('2d');let drawing=false,drag=null;
+const layer=$('#boxLayer'),lctx=layer.getContext('2d');let drawing=false,drag=null,drawWhat='clock';
+let hive={red:null,blue:null};const HIVE_KEY=()=>'lab-hive:'+(boxVid||'novideo');
+function loadHive(){try{const h=JSON.parse(LS.get(HIVE_KEY())||'null');hive={red:h?.red||null,blue:h?.blue||null}}catch(e){hive={red:null,blue:null}}}
+function saveHive(){LS.set(HIVE_KEY(),JSON.stringify(hive))}
 function drawBox(){const r=layer.getBoundingClientRect();layer.width=r.width;layer.height=r.height;lctx.clearRect(0,0,r.width,r.height);
-  const b=drag||box;lctx.strokeStyle='#14e0cb';lctx.lineWidth=2;lctx.setLineDash(drawing?[6,4]:[]);
-  lctx.strokeRect(b[0]*r.width,b[1]*r.height,(b[2]-b[0])*r.width,(b[3]-b[1])*r.height)}
+  const sr=(b,c,dash,label)=>{if(!b)return;lctx.strokeStyle=c;lctx.lineWidth=2;lctx.setLineDash(dash?[6,4]:[]);lctx.strokeRect(b[0]*r.width,b[1]*r.height,(b[2]-b[0])*r.width,(b[3]-b[1])*r.height);
+    if(label){lctx.setLineDash([]);lctx.font='bold 11px system-ui';lctx.fillStyle=c;lctx.fillText(label,b[0]*r.width+2,b[1]*r.height-3)}};
+  sr(drawWhat==='clock'&&drag?drag:box,'#14e0cb',drawing&&drawWhat==='clock');
+  sr(drawWhat==='red'&&drag?drag:hive.red,'#ff3b3b',drawing&&drawWhat==='red','Red hive');
+  sr(drawWhat==='blue'&&drag?drag:hive.blue,'#3b7bff',drawing&&drawWhat==='blue','Blue hive')}
+function setDrawing(what){drawing=what?true:false;drawWhat=what||drawWhat;layer.classList.toggle('draw',drawing);
+  $('#drawBtn').textContent=drawing&&drawWhat==='clock'?'Drag on the video…':'Draw box';
+  $('#drawRed').textContent=drawing&&drawWhat==='red'?'Drag around Red’s tray…':'Draw Red hive box';
+  $('#drawBlue').textContent=drawing&&drawWhat==='blue'?'Drag around Blue’s tray…':'Draw Blue hive box';drawBox()}
 new ResizeObserver(drawBox).observe(layer);
-$('#drawBtn').onclick=()=>{drawing=!drawing;layer.classList.toggle('draw',drawing);$('#drawBtn').textContent=drawing?'Drag on the video…':'Draw box';drawBox()};
+$('#drawBtn').onclick=()=>setDrawing(drawing&&drawWhat==='clock'?null:'clock');
+$('#drawRed').onclick=()=>{if(!mode){toast('Pick a match with a video first');return}if(P.playing())P.pause();setDrawing(drawing&&drawWhat==='red'?null:'red')};
+$('#drawBlue').onclick=()=>{if(!mode){toast('Pick a match with a video first');return}if(P.playing())P.pause();setDrawing(drawing&&drawWhat==='blue'?null:'blue')};
 $('#resetBox').onclick=()=>{box=[...DEFAULT_BOX];saveBox();drawBox();toast('Default box restored')};
 $('#refSet').onclick=async()=>{if(!mode){toast('Pick a match with a video first');return}
   if((mode==='yt'||FORCE_CAPTURE)&&!(await ensureCapture()))return;
@@ -317,7 +339,10 @@ const rel=e=>{const r=layer.getBoundingClientRect();return[Math.min(1,Math.max(0
 layer.addEventListener('pointerdown',e=>{if(!drawing)return;const p=rel(e);drag=[p[0],p[1],p[0],p[1]];layer.setPointerCapture(e.pointerId)});
 layer.addEventListener('pointermove',e=>{if(!drag)return;const p=rel(e);drag[2]=p[0];drag[3]=p[1];drawBox()});
 layer.addEventListener('pointerup',()=>{if(!drag)return;const b=[Math.min(drag[0],drag[2]),Math.min(drag[1],drag[3]),Math.max(drag[0],drag[2]),Math.max(drag[1],drag[3])];drag=null;
-  if(b[2]-b[0]>0.02&&b[3]-b[1]>0.02){box=b;saveBox();toast(boxVid?'Clock box saved for this stream':'Clock box saved')}drawing=false;layer.classList.remove('draw');$('#drawBtn').textContent='Draw box';drawBox()});
+  const big=b[2]-b[0]>0.01&&b[3]-b[1]>0.01;
+  if(big&&drawWhat==='clock'&&b[2]-b[0]>0.02&&b[3]-b[1]>0.02){box=b;saveBox();toast(boxVid?'Clock box saved for this stream':'Clock box saved')}
+  else if(big&&(drawWhat==='red'||drawWhat==='blue')){hive[drawWhat]=b;saveHive();toast((drawWhat==='red'?'Red':'Blue')+' hive box saved for this stream')}
+  setDrawing(null)});
 
 /* ---------- frame source: local file directly, YouTube through tab capture ---------- */
 const FORCE_CAPTURE=new URLSearchParams(location.search).has('forceCapture'); /* test switch: read files through tab capture too */
@@ -396,7 +421,7 @@ $('#batchBtn').onclick=async()=>{if(running)return;const list=filtered().filter(
   for(const m of list){if(stopReq)break;n++;pick(m.id);await sleep(1200);status(`Match ${n} of ${list.length}: ${m.label}`);const r=await detect(m);if(r&&!r.fail){ok++;if(!stopReq)await checkTeams(m,r.t,true)}}
   setBusy(false);running=false;status(`Done: start found in ${ok} of ${n} matches.`);renderList();renderAcc();renderResult()};
 $('#stopBtn').onclick=()=>{stopReq=true};
-function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#scanBtn').disabled=b;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect;$('#teamsBtn').disabled=b||!cur()||(cur().startDetect?.t??cur().start)==null}
+function setBusy(b){$('#detectBtn').disabled=b;$('#batchBtn').disabled=b;$('#scanBtn').disabled=b;$('#tipsAllBtn').disabled=b;$('#tipsBtn').disabled=b||!cur()||(cur().startDetect?.t??cur().start)==null;$('#stopBtn').disabled=!b;$('#applyBtn').disabled=b||!cur()?.startDetect;$('#teamsBtn').disabled=b||!cur()||(cur().startDetect?.t??cur().start)==null}
 
 
 /* ---------- teams check: read the overlay's team numbers and match label ----------
@@ -612,12 +637,94 @@ $('#scanSave').onclick=async()=>{if(!scan)return;const rows=scan.rows.filter(r=>
 $('#scanBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);
   try{await scanStream()}finally{setBusy(false);running=false;renderList()}};
 
+
+/* ---------- hive tips: watch each hive's camera-side cell ----------
+   A tip flips the hive, so the cell nearest the camera swings between down and up. While it is down its
+   white bottom tray sits in the box the mentor drew (mostly white); when it is up the box shows the banner
+   and floor. The lab plays the match at 2× and measures the white share of each box four times a second.
+   A change counts as a tip once it has held for 1.5 s (a robot or ball passing in front doesn't last). The
+   split between "down" and "up" is set from each match's own readings, so lighting differences don't matter. */
+function whiteShare(fr){if(!fr)return null;const R=videoRectIn();if(!R.w||!R.h||!R.src.videoWidth)return null;
+  const sw=48,sh=Math.max(8,Math.round(48*(fr[3]-fr[1])*R.h/((fr[2]-fr[0])*R.w)));const c=whiteShare.c||(whiteShare.c=document.createElement('canvas'));c.width=sw;c.height=sh;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(R.src,R.x+fr[0]*R.w,R.y+fr[1]*R.h,(fr[2]-fr[0])*R.w,(fr[3]-fr[1])*R.h,0,0,sw,sh);
+  const d=x.getImageData(0,0,sw,sh).data;let w=0;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mn>185&&mx-mn<45)w++}return w/(sw*sh)}
+const TIP_HOLD=1.5,MATCH_END=159;
+function hiveFlips(ser){ /* ser: [[t,share],...] with t = seconds into the match */
+  const v=ser.filter(p=>p[1]!=null&&p[0]<=MATCH_END).map(p=>p[1]).sort((a,b)=>a-b);if(v.length<20)return null;
+  const lo=v[Math.floor(v.length*0.1)],hi=v[Math.floor(v.length*0.9)],first=ser.find(p=>p[1]!=null)?.[1];
+  if(hi-lo<0.15){const down=first>0.3;return{n:0,auto:0,times:[],startDown:down,thr:null}}
+  const thr=(lo+hi)/2;let st=null,cand=null,candT=0;const times=[],to=[];
+  for(const [t,w] of ser){if(w==null)continue;if(t>MATCH_END)break;const on=w>thr;if(st===null){st=on;continue}
+    if(on===st){cand=null;continue}if(cand!==on){cand=on;candT=t}
+    if(t-candT>=TIP_HOLD){times.push(+candT.toFixed(1));to.push(on?'down':'up');st=on;cand=null}}
+  return{n:times.length,auto:times.filter(t=>t<=38).length,times,to,startDown:(ser.find(p=>p[1]!=null)?.[1]??0)>thr,thr:+thr.toFixed(2)}}
+/* play [from,to] at 2× and sample both boxes four times a second */
+async function sampleHives(from,to,base,red,blue){P.seek(from);P.rate(2);await sleep(700);P.play();
+  let last=-1e9;const t0=performance.now(),maxMs=(to-from)/2*1000+40000;
+  while(!stopReq){await sleep(25);const t=P.t();if(t>=to)break;if(performance.now()-t0>maxMs)break;
+    if(!P.playing()){if(t>=to-0.5)break;P.play();continue}
+    if(t-last<0.25)continue;last=t;if(viaScreen()&&!overlayOnScreen()){await keepVideoOnScreen();continue}
+    const e=+(t-base).toFixed(2);red.push([e,whiteShare(hive.red)]);blue.push([e,whiteShare(hive.blue)]);
+    if(red.length%8===0)$('#tipsOut').textContent=`Watching the hives… ${fmtE(e)} into the match`}
+  P.pause();P.rate(1)}
+/* YouTube sometimes jumps ahead while buffering at 2× (seen on a real stream: 38 s skipped, and two tips
+   with it), so any stretch with no readings is played again before counting */
+async function watchHiveTips(base){const end=base+162,red=[],blue=[];await sampleHives(base-2,end,base,red,blue);
+  for(let pass=0;pass<3&&!stopReq;pass++){const ts=red.map(p=>p[0]).sort((a,b)=>a-b);
+    const g=[];let p0=-2;for(const t of [...ts,162]){if(t-p0>1.5)g.push([p0,t]);p0=t}
+    if(!g.length)break;for(const [a,b] of g){if(stopReq)break;$('#tipsOut').textContent=`Filling a gap in the video at ${fmtE(a)}–${fmtE(b)}…`;await sampleHives(base+a-0.5,base+b+0.5,base,red,blue)}
+    red.sort((x,y)=>x[0]-y[0]);blue.sort((x,y)=>x[0]-y[0])}
+  const ts=red.map(p=>p[0]);let gap=0,p0=-2;for(const t of [...ts,162]){gap=Math.max(gap,t-p0);p0=t}
+  return{red,blue,gap:+gap.toFixed(1)}}
+const fmtE=s=>{const neg=s<0;s=Math.abs(s);return(neg?'−':'')+Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
+const FS='https://api.ftcscout.org/rest/v1',fsCache={};
+async function fsScores(m){const s=m.src;if(!s?.event||!s.season||s.match==null)return null;const k=s.season+'/'+s.event;
+  try{fsCache[k]??=fetch(`${FS}/events/${k}/matches`).then(r=>{if(!r.ok)throw 0;return r.json()});const all=await fsCache[k];
+    const x=all.find(q=>q.id===s.match);if(!x?.scores?.red)return null;const sc=x.scores;
+    return{red:{n:sc.red.tips,auto:sc.red.autoHiveTips},blue:{n:sc.blue.tips,auto:sc.blue.autoHiveTips}}}catch(e){delete fsCache[k];return null}}
+async function readTips(m,quiet){
+  if(!m)return null;const base=m.startDetect?.t??m.start;if(base==null){if(!quiet)toast('Find or mark the start first');return null}
+  if(!hive.red&&!hive.blue){$('#tipsOut').innerHTML='<span class="warn">Draw the hive boxes first</span> (the H card): one around each hive’s camera-side tray while it’s down.';return null}
+  if(viaScreen()&&!(await ensureCapture()))return null;
+  if(!(await keepVideoOnScreen())){$('#tipsOut').textContent='Make the window taller so the hives and the bottom of the video fit on screen.';return null}
+  const ser=await watchHiveTips(base);if(stopReq){$('#tipsOut').textContent='Stopped.';return null}
+  const gapNote=ser.gap>1.5?`Part of the video couldn’t be read (a ${ser.gap} s gap), so a tip may be missing.`:'';
+  const red=hive.red?hiveFlips(ser.red):null,blue=hive.blue?hiveFlips(ser.blue):null;const fs=await fsScores(m);
+  const tr={method:'hive',red,blue,fs,base,gap:ser.gap,note:gapNote,boxes:{red:hive.red,blue:hive.blue},at:Date.now(),by:me.name};
+  m.tipRead=tr;updateDoc(mref(m.id),{tipRead:tr}).catch(e=>toast('Could not save: '+e.code));renderTips();renderTipAcc();return tr}
+function tipLine(name,cls,r,f,base){if(r===undefined)return'';if(r===null)return`<div class="tline"><span class="al ${cls}">${name}</span> <span class="warn">no box drawn, or the box couldn’t be read</span></div>`;
+  const ok=f?(r.n===f.n?'<span class="ok">✓</span>':'<span class="bad">≠</span>'):'';
+  const chips=r.times.map((t,i)=>`<button class="tipt" data-t="${base+t}" title="Watch this tip">${fmtE(t)} ${r.to?.[i]==='down'?'↓':'↑'}</button>`).join('');
+  return`<div class="tline"><span class="al ${cls}">${name}</span> ${r.n} tip${r.n===1?'':'s'} (${r.auto} in auto)${f?` · FTCScout ${f.n} (${f.auto} in auto) ${ok}`:''}${chips?`<br>${chips}`:''}</div>`}
+function renderTips(){const m=cur(),out=$('#tipsOut');$('#tipsBtn').disabled=running||!m||(m.startDetect?.t??m.start)==null;if(!m){out.textContent='';return}
+  const tr=m.tipRead;if(!tr||tr.method!=='hive'){out.textContent='Watches each hive’s camera-side cell through the match and counts each swing up or down.';return}
+  out.innerHTML=tipLine('Red','r',tr.red,tr.fs?.red,tr.base)+tipLine('Blue','b',tr.blue,tr.fs?.blue,tr.base)+(tr.note?`<div class="tline warn">${esc(tr.note)}</div>`:'')+
+    `<div class="tline muted">${tr.fs?'':'No FTCScout link for this match (import it with Find matches to compare). '}Times are when the cell swung (↓ down, ↑ up); click one to watch it. Read by ${esc(tr.by||'')}.</div>`}
+$('#tipsOut').addEventListener('click',e=>{const t=e.target.closest('.tipt')?.dataset.t;if(t==null)return;P.seek(+t-2);P.rate(1);P.play();$('#vbox').scrollIntoView({block:'nearest'})});
+function renderTipAcc(){const rows=matches.filter(m=>m.tipRead?.method==='hive').sort((a,b)=>(a.event||'').localeCompare(b.event||'')||(a.created||0)-(b.created||0));
+  let n=0,ok=0;const cell=(r,f)=>{if(!r)return'–';if(!f)return`${r.n} / –`;n++;if(r.n===f.n)ok++;return`${r.n} / ${f.n} ${r.n===f.n?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}`};
+  const auto=t=>{if(!t.red||!t.blue)return'–';const a=t.red.auto+t.blue.auto;if(!t.fs)return`${a} / –`;const b=t.fs.red.auto+t.fs.blue.auto;return`${a} / ${b} ${a===b?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}`};
+  $('#tipBody').innerHTML=rows.length?rows.map(m=>`<tr><td>${esc(m.label)}</td><td>${esc(m.event||'')}</td><td>${cell(m.tipRead.red,m.tipRead.fs?.red)}</td><td>${cell(m.tipRead.blue,m.tipRead.fs?.blue)}</td><td>${auto(m.tipRead)}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No tips read yet.</td></tr>';
+  $('#tipSum').textContent=n?`${ok} of ${n} alliance counts match`:''}
+$('#tipsBtn').onclick=async()=>{if(running)return;running=true;stopReq=false;setBusy(true);$('#tipsOut').textContent='Watching the hives…';
+  let r=null;try{r=await readTips(cur(),false)}finally{setBusy(false);running=false;if(r)renderTips();else $('#tipsBtn').disabled=!cur()||(cur().startDetect?.t??cur().start)==null;renderList()}};
+$('#tipsAllBtn').onclick=async()=>{if(running)return;const list=filtered().filter(m=>(parseYT(m.url)||localFor[m.id])&&(m.startDetect?.t??m.start)!=null);if(!list.length){toast('No matches with a start in this list');return}
+  if(!confirm(`Read tips for ${list.length} match${list.length>1?'es':''}? About 1½ minutes each.`))return;
+  running=true;stopReq=false;setBusy(true);let n=0;
+  try{for(const m of list){if(stopReq)break;n++;pick(m.id);await sleep(1500);status(`Tips: match ${n} of ${list.length}: ${m.label}`);await readTips(m,true)}}
+  finally{setBusy(false);running=false;status(stopReq?'Stopped.':`Read tips for ${n} match${n>1?'es':''}.`);renderTips();renderList();renderTipAcc()}};
+$('#hiveCheck').onclick=async()=>{if(!mode){toast('Pick a match with a video first');return}if(viaScreen()&&!(await ensureCapture()))return;await keepVideoOnScreen();hiveLive()};
+function hiveLive(){const el=$('#hiveLive');if(!el)return;if(!hive.red&&!hive.blue){el.textContent='No hive boxes yet for this stream.';return}
+  if(viaScreen()&&!(capStream&&capStream.getVideoTracks()[0]?.readyState==='live')){el.textContent='Boxes saved. Press Check boxes to see what they read (YouTube is read through tab sharing).';return}
+  const f=(n,b)=>{if(!b)return`${n}: no box`;const w=whiteShare(b);return w==null?`${n}: –`:`${n}: ${Math.round(w*100)}% white (${w>0.3?'looks down':'looks up'})`};
+  el.textContent=f('Red',hive.red)+' · '+f('Blue',hive.blue)}
+
 /* ---------- result + apply ---------- */
 function renderResult(){const m=cur(),sd=m?.startDetect;
   $('#resT').textContent=sd?fmt(sd.t):'–';
   $('#resConf').innerHTML=sd?`Confidence: <b>${esc(sd.conf)}</b> · ${esc(sd.how)} · ${sd.ticks} ticks <span class="muted">(${esc(sd.by||'')})</span>`:'No detection for this match yet.';
   let cmp='';if(sd&&m.start!=null){const d=sd.t-m.start;cmp=m.startAuto?`Stream estimate was ${fmt(m.start)}: the detection is ${d>=0?'+':''}${d.toFixed(1)} s from it.`:`A scout marked ${fmt(m.start)}${m.startByName?' ('+esc(m.startByName)+')':''}: difference ${d>=0?'+':''}${d.toFixed(2)} s.`}
-  $('#resCmp').innerHTML=cmp;$('#seekRes').disabled=!sd;$('#applyBtn').disabled=!sd||running;renderTeams()}
+  $('#resCmp').innerHTML=cmp;$('#seekRes').disabled=!sd;$('#applyBtn').disabled=!sd||running;renderTeams();renderTips()}
 $('#seekRes').onclick=()=>{const sd=cur()?.startDetect;if(sd){P.seek(sd.t-3);P.rate(1);P.play()}};
 $('#applyBtn').onclick=()=>{const m=cur(),sd=m?.startDetect;if(!sd)return;
   if(m.start!=null&&!m.startAuto&&Math.abs(m.start-sd.t)>0.05&&!confirm(`${m.startByName||'A scout'} marked this match's start at ${fmt(m.start)}. Replace it with the detected ${fmt(sd.t)} for everyone?`))return;
